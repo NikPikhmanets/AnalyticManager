@@ -110,3 +110,102 @@ test("a listener error is reported and the other collections keep syncing", asyn
   sync.stop();
   assert.equal(fake.activeListenerCount(), 0);
 });
+
+// --- Optimisation checks -------------------------------------------------------------------
+
+import { buildAliasViewResults, buildIdentifierViewResults } from "../web/js/search.mjs";
+import { sortAuditEventsNewestFirst } from "../web/js/view-model.mjs";
+
+// As app.js wires it: validation reads use the live data while a listener is running.
+async function setupWithLiveValidation() {
+  const context = await setup();
+  context.access.setLiveCollections((name) => (context.sync.isLive(name) ? context.sync.get(name) : null));
+  return context;
+}
+
+test("own operations do not read collections again: zero getDocs while listeners are live", async () => {
+  const { fake, access, sync } = await setupWithLiveValidation();
+  const { id: groupId } = await access.createGroup("Відділ Б");
+  await until(sync, () => sync.get("groups").some((group) => group.id === groupId));
+  await access.updateGroup(groupId, "Відділ Б2");
+  const { id: aliasId } = await access.createAlias("Wolf", groupId);
+  await until(sync, () => sync.get("aliases").some((alias) => alias.id === aliasId));
+  await access.updateAlias(aliasId, "Wolf Prime", "g1");
+  const { linkId } = await access.addIdentifierToAlias(aliasId, "305");
+  await access.removeIdentifierFromAlias(linkId);
+  assert.equal(fake.getDocsCalls(), 0);
+  await until(sync, () => sync.get("aliases").some((alias) => alias.name === "Wolf Prime"));
+  assert.equal(sync.get("groups").find((group) => group.id === groupId).name, "Відділ Б2");
+});
+
+test("validation on live data still rejects duplicates and missing groups", async () => {
+  const { fake, access } = await setupWithLiveValidation();
+  await assert.rejects(access.createGroup("відділ а"), { code: "data/duplicate-group-name" });
+  await assert.rejects(access.createAlias("NIGHT", "g1"), { code: "data/duplicate-alias-name" });
+  await assert.rejects(access.createAlias("Lynx", "no-such-group"), { code: "data/group-not-found" });
+  assert.equal(fake.getDocsCalls(), 0);
+});
+
+test("validation falls back to reading Firestore when a listener has failed", async () => {
+  const { fake, access, sync } = await setupWithLiveValidation();
+  fake.failListeners("groups", { code: "unavailable" });
+  assert.equal(sync.isLive("groups"), false);
+  await access.createGroup("Відділ В");
+  assert.equal(fake.getDocsCalls(), 1, "groups read once because its live data may be stale");
+});
+
+test("after one document changes, both views are correct and keep the search and group filter", async () => {
+  const { fake, access, sync } = await setupWithLiveValidation();
+  await access.createGroup("Відділ Б");
+  await until(sync, () => sync.get("groups").length === 2);
+  const groupB = sync.get("groups").find((group) => group.name === "Відділ Б").id;
+  fake.externalSet("aliases", "a2", { name: "Nightingale", groupId: groupB, createdAt: "T1", updatedAt: "T1" });
+  await access.addIdentifierToAlias("a1", "101");
+  await until(sync, () => sync.get("aliases").length === 2 && sync.get("aliasIdentifierLinks").length === 1);
+  const view = (filters) => ({
+    groups: sync.get("groups"), aliases: sync.get("aliases"), identifiers: sync.get("identifiers"),
+    links: sync.get("aliasIdentifierLinks"), ...filters
+  });
+  const filters = { query: "night", groupId: "g1" };
+  assert.deepEqual(buildAliasViewResults(view(filters)).flatMap((group) => group.aliases.map((alias) => alias.name)), ["Night"]);
+
+  // One document changes (another user renames the alias): same filters, updated result.
+  fake.externalSet("aliases", "a1", { name: "Night Owl", groupId: "g1", createdAt: "T0", updatedAt: "T2" });
+  await until(sync, () => sync.get("aliases").some((alias) => alias.name === "Night Owl"));
+  assert.deepEqual(buildAliasViewResults(view(filters)).flatMap((group) => group.aliases.map((alias) => alias.name)), ["Night Owl"]);
+  assert.deepEqual(buildIdentifierViewResults(view(filters)).map((identifier) => [identifier.value, identifier.aliases.map((alias) => alias.name)]),
+    [["101", ["Night Owl"]]]);
+  // The other group is still excluded by the group filter, and included without it.
+  assert.equal(buildAliasViewResults(view({ query: "night", groupId: "" })).flatMap((group) => group.aliases).length, 2);
+});
+
+test("operations, searches, mode and group changes create no extra subscriptions", async () => {
+  const { fake, access, sync } = await setupWithLiveValidation();
+  assert.equal(fake.onSnapshotCalls(), 5);
+  await access.createGroup("Відділ Б");
+  await access.addIdentifierToAlias("a1", "101");
+  await until(sync, () => sync.get("aliasIdentifierLinks").length === 1);
+  for (const query of ["", "n", "ni", "night"]) {
+    for (const groupId of ["", "g1"]) {
+      const options = { groups: sync.get("groups"), aliases: sync.get("aliases"), identifiers: sync.get("identifiers"), links: sync.get("aliasIdentifierLinks"), query, groupId };
+      buildAliasViewResults(options);
+      buildIdentifierViewResults(options);
+    }
+  }
+  assert.equal(fake.onSnapshotCalls(), 5);
+  assert.equal(fake.activeListenerCount(), 5);
+  assert.equal(sync.activeSubscriptionCount(), 5);
+});
+
+test("the change history receives new events and lists them newest first", async () => {
+  const { fake, access, sync } = await setupWithLiveValidation();
+  const at = (iso) => new Date(iso);
+  fake.externalSet("auditEvents", "old", { actionType: "created", entityType: "group", occurredAt: at("2026-11-01T00:00:00Z") });
+  await until(sync, () => sync.get("auditEvents").length === 1);
+  fake.externalSet("auditEvents", "new", { actionType: "renamed", entityType: "group", occurredAt: at("2026-12-01T00:00:00Z") });
+  await until(sync, () => sync.get("auditEvents").length === 2);
+  assert.deepEqual(sortAuditEventsNewestFirst(sync.get("auditEvents")).map((event) => event.id), ["new", "old"]);
+  await access.createGroup("Відділ Б");
+  await until(sync, () => sync.get("auditEvents").length === 3);
+  assert.equal(sync.get("auditEvents").filter((event) => event.actionType === "created" && event.entityType === "group").length, 2);
+});

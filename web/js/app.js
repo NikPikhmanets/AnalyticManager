@@ -3,6 +3,8 @@ import { getAuthErrorMessage } from "./auth-errors.mjs";
 import { displayLogin } from "./login.mjs";
 import { getErrorField, getOperationErrorMessage, getSyncErrorMessage } from "./operation-errors.mjs";
 import { createWorkspaceSync } from "./workspace-sync.mjs";
+import { formatDateTime } from "./format.mjs";
+import { planRender, sortAuditEventsNewestFirst } from "./view-model.mjs";
 import { firebaseConfig, getFirebaseConfigurationState } from "./firebase-config.mjs";
 import { buildAliasViewResults, buildIdentifierViewResults } from "./search.mjs";
 import {
@@ -10,6 +12,7 @@ import {
   createAlias,
   createGroup,
   removeIdentifierFromAlias,
+  setLiveCollections,
   subscribeToCollection,
   updateAlias,
   updateGroup
@@ -27,7 +30,8 @@ import {
   showLoginError,
   setDialogError,
   showLoading,
-  showToast
+  showToast,
+  updateResultSelection
 } from "./ui.js";
 
 const { configured: firebaseConfigured, errorMessage: firebaseConfigurationError } =
@@ -159,6 +163,11 @@ let workspaceReady = false;
 let syncErrorMessage = "";
 let renderScheduled = false;
 let resultsRenderPending = false;
+let changedCollections = new Set();
+
+// Validation reads in data.js (duplicate names, existing group) use the live data instead of
+// re-reading whole collections with getDocs; they fall back to getDocs when a listener is not live.
+setLiveCollections((name) => (workspaceSync.isLive(name) ? workspaceSync.get(name) : null));
 
 function applyCollectionUpdate(name, documents) {
   if (name === "groups") groups = documents;
@@ -166,9 +175,10 @@ function applyCollectionUpdate(name, documents) {
   else if (name === "identifiers") identifiers = documents;
   else if (name === "aliasIdentifierLinks") aliasIdentifierLinks = documents;
   else if (name === "auditEvents") {
-    auditEvents = [...documents].sort((left, right) => timestampMillis(right.occurredAt) - timestampMillis(left.occurredAt));
+    auditEvents = sortAuditEventsNewestFirst(documents);
     auditReadError = "";
   }
+  changedCollections.add(name);
   scheduleRender();
 }
 
@@ -177,7 +187,7 @@ function handleSyncError(name, error) {
   const message = getSyncErrorMessage(error);
   if (name === "auditEvents") {
     auditReadError = `Історію змін не вдалося завантажити. ${message}`;
-    renderHistoryEvents();
+    if (!historyPage.hidden) renderHistoryEvents();
     return;
   }
   syncErrorMessage = message;
@@ -195,15 +205,24 @@ function scheduleRender() {
   });
 }
 
+// Re-renders only the parts built from the collections that changed, and only visible pages
+// (showPage renders a page when it is opened). An audit event alone no longer rebuilds the list.
 function renderWorkspace() {
   if (!workspaceSync.isActive()) return;
-  renderHistoryEvents();
-  if (!workspaceSync.isReady()) return;
-  if (!workspaceReady) {
+  const changed = changedCollections;
+  changedCollections = new Set();
+  const ready = workspaceSync.isReady();
+  const firstRender = ready && !workspaceReady;
+  if (firstRender) {
     workspaceReady = true;
     if (!syncErrorMessage) setWorkspaceStatus("");
   }
-  renderGroupNavigation();
+  const plan = planRender(changed, {
+    ready, firstRender, groupsPageVisible: !groupsPage.hidden, historyPageVisible: !historyPage.hidden
+  });
+  if (plan.history) renderHistoryEvents();
+  if (plan.navigation) renderGroupNavigation();
+  if (!plan.results) return;
   // Re-rendering the list would close a row menu the user has open; refresh it when the menu closes.
   if (resultsList.querySelector(".row-menu[open]")) resultsRenderPending = true;
   else updateResults();
@@ -214,9 +233,10 @@ function startWorkspaceSync(uid) {
   workspaceReady = false;
   syncErrorMessage = "";
   auditReadError = "";
+  changedCollections = new Set();
   setWorkspaceStatus("Завантажуємо підрозділи, псевдоніми та ID…");
   workspaceSync.start();
-  renderHistoryEvents();
+  if (!historyPage.hidden) renderHistoryEvents();
 }
 
 // Unsubscribes every listener and clears the previous user's data from memory and the page.
@@ -234,16 +254,12 @@ function stopWorkspaceSync() {
   selectedGroupId = "";
   workspaceReady = false;
   resultsRenderPending = false;
+  changedCollections = new Set();
   for (const dialog of document.querySelectorAll("dialog[open]")) dialog.close();
   groupsNav.replaceChildren();
   resultsList.replaceChildren();
   historyList.replaceChildren();
   setWorkspaceStatus("");
-}
-
-function timestampMillis(value) {
-  if (value?.toMillis) return value.toMillis();
-  return value instanceof Date ? value.getTime() : 0;
 }
 
 function sortedGroups() {
@@ -380,10 +396,7 @@ resultsList.addEventListener("click", async (event) => {
   const copyButton = event.target.closest("[data-copy-value]");
   if (copyButton) {
     event.stopPropagation();
-    if (copyButton.dataset.selectKind) {
-      selectedResult = { kind: copyButton.dataset.selectKind, id: copyButton.dataset.selectId };
-      updateResults();
-    }
+    if (copyButton.dataset.selectKind) selectResult(copyButton.dataset.selectKind, copyButton.dataset.selectId);
     await copyValue(copyButton.dataset.copyValue);
     return;
   }
@@ -427,11 +440,14 @@ resultsList.addEventListener("click", async (event) => {
   }
 
   const selectButton = event.target.closest("[data-select-kind]");
-  if (selectButton) {
-    selectedResult = { kind: selectButton.dataset.selectKind, id: selectButton.dataset.selectId };
-    updateResults();
-  }
+  if (selectButton) selectResult(selectButton.dataset.selectKind, selectButton.dataset.selectId);
 });
+
+function selectResult(kind, id) {
+  selectedResult = { kind, id };
+  updateResultSelection(selectedResult);
+  updateAddButton();
+}
 
 async function copyValue(value) {
   try {
@@ -709,36 +725,10 @@ function renderHistoryEvents() {
   }
   const events = auditEvents.map((event) => ({
     ...event,
-    description: describeAuditEvent(event),
-    displayTime: formatDateTime(event.occurredAt),
+    displayTime: formatDateTime(event.occurredAt, "Щойно"),
     displayUser: displayLogin(event.actorEmail) || `Користувач ${event.actorUid}`
   }));
   renderHistory(events, auditReadError);
-}
-
-function describeAuditEvent(event) {
-  const previous = event.previousValues ?? {};
-  const next = event.newValues ?? {};
-  if (event.entityType === "group") return event.actionType === "created"
-    ? `Створено підрозділ ${next.name}`
-    : `Підрозділ перейменовано: ${previous.name} → ${next.name}`;
-  if (event.entityType === "alias") {
-    if (event.actionType === "created") return `Створено псевдонім ${next.name}`;
-    if (event.actionType === "renamed") return `Псевдонім перейменовано: ${previous.name} → ${next.name}`;
-    if (event.actionType === "moved") return `Псевдонім переміщено з підрозділу ${previous.groupName} до підрозділу ${next.groupName}`;
-  }
-  if (event.entityType === "identifier") return `Створено ID ${next.value}`;
-  if (event.entityType === "aliasIdentifierLink") {
-    return event.actionType === "added"
-      ? `Додано ID ${next.identifierValue} до ${next.aliasName}`
-      : `ID ${previous.identifierValue} від’єднано від ${previous.aliasName}`;
-  }
-  return "Зафіксовано зміну";
-}
-
-function formatDateTime(value) {
-  const date = value?.toDate ? value.toDate() : value instanceof Date ? value : null;
-  return date ? new Intl.DateTimeFormat("uk-UA", { dateStyle: "medium", timeStyle: "short" }).format(date) : "Щойно";
 }
 
 function showPage(pageId) {

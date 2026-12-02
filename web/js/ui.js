@@ -1,4 +1,6 @@
+import { formatDateTime } from "./format.mjs";
 import { displayLogin } from "./login.mjs";
+import { indexLinks } from "./view-model.mjs";
 
 const loadingView = document.querySelector("#loading-view");
 const loginView = document.querySelector("#login-view");
@@ -71,6 +73,7 @@ export function renderResults(results, mode, query, selected = null, links = [],
   const summary = document.querySelector("#results-summary");
   list.replaceChildren();
   title.textContent = mode === "alias" ? "Псевдоніми" : "ID";
+  const linkIndex = indexLinks(links);
 
   if (!results.length) {
     summary.textContent = "";
@@ -97,11 +100,10 @@ export function renderResults(results, mode, query, selected = null, links = [],
       const aliases = document.createElement("ul");
       aliases.className = "result-list";
       for (const alias of group.aliases) {
-        const allLinkedIds = links
-          .filter((link) => link.aliasId === alias.id)
+        const allLinkedIds = linkIndex.forAlias(alias.id)
           .map((link) => identifiersById.get(link.identifierId))
           .filter(Boolean);
-        aliases.append(makeAliasRow({ ...alias, identifiers: allLinkedIds }, groupsById.get(alias.groupId)?.name ?? group.name, selected, links));
+        aliases.append(makeAliasRow({ ...alias, identifiers: allLinkedIds }, groupsById.get(alias.groupId)?.name ?? group.name, selected, linkIndex));
       }
       groupRow.append(heading, aliases);
       list.append(groupRow);
@@ -110,10 +112,10 @@ export function renderResults(results, mode, query, selected = null, links = [],
   }
 
   summary.textContent = `${results.length} ID зі зв’язками`;
-  for (const identifier of results) list.append(makeIdentifierRow(identifier, selected, links));
+  for (const identifier of results) list.append(makeIdentifierRow(identifier, selected, linkIndex));
 }
 
-function makeAliasRow(alias, groupName, selected, links) {
+function makeAliasRow(alias, groupName, selected, linkIndex) {
   const row = document.createElement("li");
   row.className = `record-row alias-row${selected?.kind === "alias" && selected.id === alias.id ? " selected" : ""}`;
   const main = document.createElement("button");
@@ -140,7 +142,7 @@ function makeAliasRow(alias, groupName, selected, links) {
   }
 
   const visibleIdentifierIds = new Set(alias.identifiers.map((identifier) => identifier.id));
-  const menu = makeAliasMenu(alias, links.filter((link) => link.aliasId === alias.id && visibleIdentifierIds.has(link.identifierId)));
+  const menu = makeAliasMenu(alias, linkIndex.forAlias(alias.id).filter((link) => visibleIdentifierIds.has(link.identifierId)));
   const actions = document.createElement("div");
   actions.className = "row-actions";
   actions.append(makeAddIdentifierButton(alias), menu);
@@ -162,7 +164,7 @@ function makeIdChip(identifier) {
   return chip;
 }
 
-function makeIdentifierRow(identifier, selected, links) {
+function makeIdentifierRow(identifier, selected, linkIndex) {
   const row = document.createElement("li");
   const isSelected = selected?.kind === "identifier" && selected.id === identifier.id;
   row.className = `record-row identifier-row${isSelected ? " selected" : ""}`;
@@ -195,7 +197,7 @@ function makeIdentifierRow(identifier, selected, links) {
     item.append(aliasName, groupName);
     aliases.append(item);
   }
-  const menu = makeIdentifierMenu(identifier, identifier.aliases, links);
+  const menu = makeIdentifierMenu(identifier, identifier.aliases, linkIndex);
   row.append(main, aliases, menu);
   return row;
 }
@@ -241,7 +243,7 @@ function makeAliasMenu(alias, links) {
   return menu;
 }
 
-function makeIdentifierMenu(identifier, aliases, links) {
+function makeIdentifierMenu(identifier, aliases, linkIndex) {
   const menu = makeMenu("Меню ID");
   const items = menu.querySelector(".context-menu");
   items.append(menuAction("Додати псевдонім", { "data-add-alias": identifier.id }));
@@ -253,7 +255,7 @@ function makeIdentifierMenu(identifier, aliases, links) {
     const list = document.createElement("div");
     list.className = "context-menu nested-context-menu";
     for (const alias of aliases) {
-      const link = links.find((item) => item.aliasId === alias.id && item.identifierId === identifier.id);
+      const link = linkIndex.find(alias.id, identifier.id);
       if (link) list.append(menuAction(`Від’єднати ${alias.name}`, { "data-remove-link": link.id }));
     }
     submenu.append(summary, list);
@@ -285,11 +287,8 @@ function menuAction(label, dataAttributes) {
 }
 
 function createdText(record) {
-  const date = record.createdAt?.toDate ? record.createdAt.toDate()
-    : record.createdAt instanceof Date ? record.createdAt : null;
-  return date
-    ? `Створено: ${new Intl.DateTimeFormat("uk-UA", { dateStyle: "medium", timeStyle: "short" }).format(date)}`
-    : "Дата створення невідома";
+  const created = formatDateTime(record.createdAt);
+  return created ? `Створено: ${created}` : "Дата створення невідома";
 }
 
 function setCreatedTooltip(element, record) {
@@ -311,11 +310,6 @@ export function showToast(message, kind = "success") {
     toast.classList.remove("visible");
     toastTimer = setTimeout(() => { toast.hidden = true; }, 200);
   }, 1800);
-}
-
-function formatAuditTime(value) {
-  const date = value?.toDate ? value.toDate() : value instanceof Date ? value : null;
-  return date ? new Intl.DateTimeFormat("uk-UA", { dateStyle: "medium", timeStyle: "short" }).format(date) : "Щойно";
 }
 
 function makeHistoryDescription(event) {
@@ -396,7 +390,7 @@ export function renderHistory(events, errorMessage = "") {
     const metadata = document.createElement("div");
     metadata.className = "history-event-meta";
     const time = document.createElement("time");
-    time.textContent = event.displayTime ?? formatAuditTime(event.occurredAt);
+    time.textContent = event.displayTime ?? formatDateTime(event.occurredAt, "Щойно");
     const user = document.createElement("span");
     user.textContent = event.displayUser ?? event.actorEmail ?? `Користувач ${event.actorUid}`;
     metadata.append(time, user);
@@ -416,5 +410,14 @@ export function setDialogError(dialog, message, field = null) {
   if (message && field) {
     field.setAttribute("aria-invalid", "true");
     field.focus();
+  }
+}
+
+// Moves the selection highlight without rebuilding the list.
+export function updateResultSelection(selected) {
+  for (const button of document.querySelectorAll("#results-list [data-select-kind]")) {
+    const isSelected = selected?.kind === button.dataset.selectKind && selected.id === button.dataset.selectId;
+    button.setAttribute("aria-pressed", String(isSelected));
+    button.closest(".record-row")?.classList.toggle("selected", isSelected);
   }
 }

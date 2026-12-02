@@ -6,6 +6,7 @@ export function createFakeFirestore(seed = {}) {
   const snapshotDataOptions = [];
   let autoId = 0;
   let getDocsCalls = 0;
+  let onSnapshotCalls = 0;
   const collectionOf = (name) => {
     if (!store.has(name)) store.set(name, new Map());
     return store.get(name);
@@ -26,6 +27,7 @@ export function createFakeFirestore(seed = {}) {
     serverTimestamp: () => "SERVER_TIME",
     getDocs: async ({ name }) => { getDocsCalls++; return snapshotOf(name); },
     onSnapshot: ({ name }, next, error) => {
+      onSnapshotCalls++;
       const listener = { next, error, active: true };
       if (!listeners.has(name)) listeners.set(name, new Set());
       listeners.get(name).add(listener);
@@ -76,6 +78,7 @@ export function createFakeFirestore(seed = {}) {
     activeListenerNames: () => [...listeners].flatMap(([name, set]) => [...set].map(() => name)).sort(),
     snapshotDataOptions,
     getDocsCalls: () => getDocsCalls,
+    onSnapshotCalls: () => onSnapshotCalls,
     docs: (name) => [...collectionOf(name)].map(([id, data]) => ({ id, ...data }))
   };
 }

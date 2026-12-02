@@ -163,3 +163,21 @@ test("waitFor resolves when the data arrives, and false on timeout or stop", asy
   assert.equal(await cancelled, false);
   assert.equal(await sync.waitFor(() => true), false, "inactive sync never waits");
 });
+
+test("a collection is live while its listener runs, and not after an error or stop", async () => {
+  const { source, sync } = setup();
+  sync.start();
+  await tick();
+  assert.equal(sync.isLive("groups"), false, "nothing received yet");
+  emitAll(source);
+  assert.equal(sync.isLive("groups"), true);
+  source.fail("groups", { code: "unavailable" });
+  assert.equal(sync.isLive("groups"), false);
+  assert.equal(sync.isLive("aliases"), true);
+  sync.stop();
+  assert.equal(sync.isLive("aliases"), false);
+  sync.start();
+  await tick();
+  emitAll(source);
+  assert.equal(sync.isLive("groups"), true, "a new session starts without the old failure");
+});

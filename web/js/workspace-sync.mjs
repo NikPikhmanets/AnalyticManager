@@ -9,6 +9,7 @@ export function createWorkspaceSync({ subscribe, onChange, onError, collections 
   let active = false;
   let unsubscribers = [];
   let data = new Map();
+  let failed = new Set();
   let waiters = [];
 
   function settleWaiters(force = null) {
@@ -36,14 +37,18 @@ export function createWorkspaceSync({ subscribe, onChange, onError, collections 
           onChange(name, documents);
           settleWaiters();
         }, (error) => {
-          if (isCurrent()) onError(name, error);
+          if (!isCurrent()) return;
+          failed.add(name);
+          onError(name, error);
         }))
         .then((unsubscribe) => {
           // A subscription that finished after stop()/start() belongs to an old session: close it at once.
           if (isCurrent()) unsubscribers.push(unsubscribe);
           else unsubscribe();
         }, (error) => {
-          if (isCurrent()) onError(name, error);
+          if (!isCurrent()) return;
+          failed.add(name);
+          onError(name, error);
         });
     }
   }
@@ -55,6 +60,7 @@ export function createWorkspaceSync({ subscribe, onChange, onError, collections 
       try { unsubscribe(); } catch (error) { console.error("Не вдалося відписатися від оновлень", error); }
     }
     data = new Map();
+    failed = new Set();
     settleWaiters(false);
   }
 
@@ -78,6 +84,8 @@ export function createWorkspaceSync({ subscribe, onChange, onError, collections 
     waitFor,
     isActive: () => active,
     hasReceived: (name) => data.has(name),
+    // Received and the listener is still running (a failed listener no longer receives changes).
+    isLive: (name) => active && data.has(name) && !failed.has(name),
     isReady: (names = REQUIRED_COLLECTIONS) => names.every((name) => data.has(name)),
     get: (name) => data.get(name) ?? [],
     activeSubscriptionCount: () => unsubscribers.length

@@ -85,9 +85,19 @@ export function createDataAccess(isConfigured, loadFirestore, loadFirebase = () 
   const loadGroups = () => loadCollection("groups");
   const loadAliases = () => loadCollection("aliases");
 
+  // Optional source of live data (onSnapshot): (collectionName) => documents or null.
+  // When set, validation reads before a write use it instead of reading the whole collection again.
+  let liveCollections = null;
+  function setLiveCollections(provider) {
+    liveCollections = provider;
+  }
+  async function readForValidation(collectionName) {
+    return liveCollections?.(collectionName) ?? loadCollection(collectionName);
+  }
+
   async function createGroup(name) {
     const cleanName = validateName(name, "Підрозділ");
-    const groups = await loadGroups();
+    const groups = await readForValidation("groups");
     assertUniqueGroupName(cleanName, groups);
     const { firestore, db, auth } = await dependencies();
     const groupRef = firestore.doc(firestore.collection(db, "groups"));
@@ -106,7 +116,7 @@ export function createDataAccess(isConfigured, loadFirestore, loadFirebase = () 
 
   async function updateGroup(groupId, name) {
     const cleanName = validateName(name, "Підрозділ");
-    const groups = await loadGroups();
+    const groups = await readForValidation("groups");
     if (!groups.some((group) => group.id === groupId)) {
       const error = new Error("Підрозділ не знайдено. Оновіть список і спробуйте ще раз.");
       error.code = "data/group-not-found";
@@ -131,7 +141,7 @@ export function createDataAccess(isConfigured, loadFirestore, loadFirebase = () 
 
   async function createAlias(name, groupId) {
     const cleanName = validateName(name, "Псевдонім");
-    const [groups, aliases] = await Promise.all([loadGroups(), loadAliases()]);
+    const [groups, aliases] = await Promise.all([readForValidation("groups"), readForValidation("aliases")]);
     const group = groups.find((item) => item.id === groupId);
     if (!group) {
       const error = new Error("Перед створенням псевдоніма виберіть наявний підрозділ.");
@@ -160,7 +170,7 @@ export function createDataAccess(isConfigured, loadFirestore, loadFirebase = () 
 
   async function updateAlias(aliasId, name, groupId) {
     const cleanName = validateName(name, "Псевдонім");
-    const [groups, aliases] = await Promise.all([loadGroups(), loadAliases()]);
+    const [groups, aliases] = await Promise.all([readForValidation("groups"), readForValidation("aliases")]);
     const group = groups.find((item) => item.id === groupId);
     if (!group) {
       const error = new Error("Перед збереженням виберіть наявний підрозділ.");
@@ -299,6 +309,7 @@ export function createDataAccess(isConfigured, loadFirestore, loadFirebase = () 
     loadAliasIdentifierLinks: () => loadCollection("aliasIdentifierLinks"),
     loadAuditEvents: () => loadCollection("auditEvents"),
     subscribeToCollection,
+    setLiveCollections,
     createGroup,
     updateGroup,
     createAlias,
@@ -317,6 +328,7 @@ export const {
   loadAliasIdentifierLinks,
   loadAuditEvents,
   subscribeToCollection,
+  setLiveCollections,
   createGroup,
   updateGroup,
   createAlias,
