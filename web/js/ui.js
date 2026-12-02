@@ -421,3 +421,22 @@ export function updateResultSelection(selected) {
     button.closest(".record-row")?.classList.toggle("selected", isSelected);
   }
 }
+
+// Removes everything the application view shows about the signed-in user (used on sign-out).
+export function resetApplicationView() {
+  document.querySelector("#sidebar-user-label").textContent = "Користувач";
+  document.querySelector("#topbar-user-label").textContent = "Користувач";
+  document.querySelector("#sidebar-avatar").textContent = "АМ";
+  document.querySelector("#results-title").textContent = "Псевдоніми";
+  document.querySelector("#results-summary").textContent = "";
+  for (const list of document.querySelectorAll("#groups-nav, #results-list, #history-list")) list.replaceChildren();
+  const appError = document.querySelector("#app-error");
+  appError.textContent = "";
+  appError.hidden = true;
+  clearTimeout(toastTimer);
+  const toast = document.querySelector("#toast");
+  toast.textContent = "";
+  toast.classList.remove("visible");
+  toast.hidden = true;
+  setWorkspaceStatus("");
+}

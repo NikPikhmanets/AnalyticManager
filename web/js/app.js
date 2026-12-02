@@ -3,6 +3,7 @@ import { getAuthErrorMessage } from "./auth-errors.mjs";
 import { displayLogin } from "./login.mjs";
 import { getErrorField, getOperationErrorMessage, getSyncErrorMessage } from "./operation-errors.mjs";
 import { createWorkspaceSync } from "./workspace-sync.mjs";
+import { createAuthSession } from "./auth-session.mjs";
 import { formatDateTime } from "./format.mjs";
 import { planRender, sortAuditEventsNewestFirst } from "./view-model.mjs";
 import { firebaseConfig, getFirebaseConfigurationState } from "./firebase-config.mjs";
@@ -30,6 +31,7 @@ import {
   showLoginError,
   setDialogError,
   showLoading,
+  resetApplicationView,
   showToast,
   updateResultSelection
 } from "./ui.js";
@@ -123,6 +125,8 @@ loginForm.addEventListener("submit", async (event) => {
   const formData = new FormData(loginForm);
   try {
     await signIn(String(formData.get("login") ?? ""), String(formData.get("password") ?? ""));
+    passwordInput.value = "";
+    setPasswordVisible(false);
   } catch (error) {
     showLoginError(getAuthErrorMessage(error));
   } finally {
@@ -132,16 +136,13 @@ loginForm.addEventListener("submit", async (event) => {
   }
 });
 
+// Listeners are closed before signOut; a failed sign-out resumes them and keeps the current state.
 logoutButton.addEventListener("click", async () => {
-  // Unsubscribe before signing out, so listeners are closed and do not fail with permission errors.
-  const uid = syncedUid;
-  stopWorkspaceSync();
   try {
-    await logOut();
+    await authSession.logout(logOut);
   } catch (error) {
     console.error("Не вдалося вийти", error);
     showApplicationError("Не вдалося вийти. Перевірте з’єднання та повторіть спробу.");
-    if (uid) startWorkspaceSync(uid);
   }
 });
 
@@ -158,7 +159,6 @@ const workspaceSync = createWorkspaceSync({
   onChange: applyCollectionUpdate,
   onError: handleSyncError
 });
-let syncedUid = null;
 let workspaceReady = false;
 let syncErrorMessage = "";
 let renderScheduled = false;
@@ -228,21 +228,24 @@ function renderWorkspace() {
   else updateResults();
 }
 
-function startWorkspaceSync(uid) {
-  syncedUid = uid;
+const authSession = createAuthSession({
+  sync: workspaceSync,
+  onStart: prepareWorkspaceLoading,
+  clearLocalState
+});
+
+function prepareWorkspaceLoading() {
   workspaceReady = false;
   syncErrorMessage = "";
   auditReadError = "";
   changedCollections = new Set();
   setWorkspaceStatus("Завантажуємо підрозділи, псевдоніми та ID…");
-  workspaceSync.start();
   if (!historyPage.hidden) renderHistoryEvents();
 }
 
-// Unsubscribes every listener and clears the previous user's data from memory and the page.
-function stopWorkspaceSync() {
-  syncedUid = null;
-  workspaceSync.stop();
+// Removes the previous user's data and every piece of UI state from memory and the page.
+// Firestore itself is not touched. Listeners are stopped by the session before this runs.
+function clearLocalState() {
   groups = [];
   aliases = [];
   identifiers = [];
@@ -250,16 +253,56 @@ function stopWorkspaceSync() {
   auditEvents = [];
   auditReadError = "";
   syncErrorMessage = "";
-  selectedResult = null;
-  selectedGroupId = "";
   workspaceReady = false;
   resultsRenderPending = false;
   changedCollections = new Set();
-  for (const dialog of document.querySelectorAll("dialog[open]")) dialog.close();
-  groupsNav.replaceChildren();
-  resultsList.replaceChildren();
-  historyList.replaceChildren();
-  setWorkspaceStatus("");
+
+  selectedResult = null;
+  selectedGroupId = "";
+  currentViewMode = "alias";
+  for (const button of viewModeButtons) {
+    const active = button.dataset.viewMode === currentViewMode;
+    button.classList.toggle("active", active);
+    button.setAttribute("aria-pressed", String(active));
+  }
+  resultsSearch.value = "";
+
+  editingGroupId = null;
+  editingAliasId = null;
+  selectedAliasForIdentifier = null;
+  selectedIdentifierForAlias = null;
+  closeRowMenus();
+  for (const [dialog, form, title, defaultTitle] of [
+    [groupDialog, groupForm, groupDialogTitle, "Новий підрозділ"],
+    [aliasDialog, aliasForm, aliasDialogTitle, "Новий псевдонім"],
+    [identifierDialog, identifierForm, identifierDialogTitle, "Додати ID"],
+    [associationDialog, associationForm, associationDialogTitle, "Додати псевдонім"]
+  ]) {
+    if (dialog.open) dialog.close();
+    form.reset();
+    setDialogError(dialog, "");
+    title.textContent = defaultTitle;
+  }
+  aliasForm.elements.groupId.replaceChildren();
+  aliasChoice.replaceChildren();
+  associationGroup.replaceChildren();
+
+  groupsPage.hidden = false;
+  historyPage.hidden = true;
+  for (const button of document.querySelectorAll("[data-page-target]")) {
+    button.classList.remove("active");
+    button.removeAttribute("aria-current");
+  }
+  sidebar.classList.remove("nav-open");
+  navToggle.setAttribute("aria-expanded", "false");
+
+  resetApplicationView();
+  updateGroupHeading();
+  updateAddButton();
+
+  loginForm.reset();
+  setPasswordVisible(false);
+  clearLoginError();
 }
 
 function sortedGroups() {
@@ -313,11 +356,9 @@ function updateGroupHeading() {
   const group = groups.find((item) => item.id === selectedGroupId);
   groupsPageTitle.textContent = group?.name ?? "Усі підрозділи";
   renameSelectedGroupButton.hidden = !group;
-  if (group) {
-    const label = `Перейменувати підрозділ ${group.name}`;
-    renameSelectedGroupButton.title = label;
-    renameSelectedGroupButton.setAttribute("aria-label", label);
-  }
+  const label = group ? `Перейменувати підрозділ ${group.name}` : "Перейменувати підрозділ";
+  renameSelectedGroupButton.title = label;
+  renameSelectedGroupButton.setAttribute("aria-label", label);
 }
 
 function emptyResultsMessage() {
@@ -461,10 +502,13 @@ async function copyValue(value) {
 }
 
 async function unlinkIdentifierFromAlias(linkId) {
+  const session = authSession.generation();
   try {
     await removeIdentifierFromAlias(linkId);
+    if (!authSession.isCurrent(session)) return;
     setWorkspaceStatus("ID від’єднано. Спільний запис залишився.", "success");
   } catch (error) {
+    if (!authSession.isCurrent(session)) return;
     console.error("Не вдалося від’єднати ID", error);
     setWorkspaceStatus(getOperationErrorMessage(error, "від’єднати ID"), "error");
   }
@@ -594,18 +638,22 @@ groupForm.addEventListener("submit", async (event) => {
   submittingGroup = true;
   groupSubmit.disabled = true;
   const wasEditing = Boolean(editingGroupId);
+  const session = authSession.generation();
   try {
     let createdGroupId = null;
     if (wasEditing) await updateGroup(editingGroupId, groupForm.elements.name.value);
     else createdGroupId = (await createGroup(groupForm.elements.name.value)).id;
+    if (!authSession.isCurrent(session)) return;
     setDialogError(groupDialog, "");
     groupDialog.close();
     // Select the new group once its snapshot has arrived.
     if (createdGroupId && await workspaceSync.waitFor(() => groups.some((group) => group.id === createdGroupId))) {
       selectGroup(createdGroupId);
     }
+    if (!authSession.isCurrent(session)) return;
     setWorkspaceStatus(wasEditing ? "Підрозділ перейменовано." : "Підрозділ створено.", "success");
   } catch (error) {
+    if (!authSession.isCurrent(session)) return;
     console.error("Не вдалося зберегти підрозділ", error);
     showDialogOperationError(groupDialog, error, "зберегти підрозділ", { name: groupForm.elements.name });
   } finally {
@@ -635,13 +683,16 @@ aliasForm.addEventListener("submit", async (event) => {
       }
     }
   }
+  const session = authSession.generation();
   try {
     if (wasEditing) await updateAlias(editingAliasId, name, groupId);
     else await createAlias(name, groupId);
+    if (!authSession.isCurrent(session)) return;
     setDialogError(aliasDialog, "");
     aliasDialog.close();
     setWorkspaceStatus(wasEditing ? "Псевдонім збережено." : "Псевдонім створено.", "success");
   } catch (error) {
+    if (!authSession.isCurrent(session)) return;
     console.error("Не вдалося зберегти псевдонім", error);
     showDialogOperationError(aliasDialog, error, "зберегти псевдонім", { name: aliasForm.elements.name, group: aliasForm.elements.groupId });
   } finally {
@@ -656,11 +707,14 @@ identifierForm.addEventListener("submit", async (event) => {
   submittingIdentifier = true;
   identifierSubmit.disabled = true;
   setDialogError(identifierDialog, "");
+  const session = authSession.generation();
   try {
     await addIdentifierToAlias(selectedAliasForIdentifier.id, newIdentifierInput.value);
+    if (!authSession.isCurrent(session)) return;
     identifierDialog.close();
     setWorkspaceStatus("ID пов’язано з псевдонімом.", "success");
   } catch (error) {
+    if (!authSession.isCurrent(session)) return;
     console.error("Не вдалося додати ID", error);
     if (error?.code === "data/duplicate-link") {
       setDialogError(identifierDialog, "Цей ID уже додано до цього псевдоніма.", newIdentifierInput);
@@ -680,6 +734,7 @@ associationForm.addEventListener("submit", async (event) => {
   associationSubmit.disabled = true;
   let createdAliasId = null;
   setDialogError(associationDialog, "");
+  const session = authSession.generation();
   try {
     let aliasId = aliasChoice.value;
     if (aliasId === "__new__") {
@@ -687,14 +742,17 @@ associationForm.addEventListener("submit", async (event) => {
       createdAliasId = aliasId;
     }
     await addIdentifierToAlias(aliasId, selectedIdentifierForAlias.value);
+    if (!authSession.isCurrent(session)) return;
     associationDialog.close();
     setWorkspaceStatus("Псевдонім пов’язано з ID.", "success");
   } catch (error) {
+    if (!authSession.isCurrent(session)) return;
     console.error("Не вдалося пов’язати псевдонім з ID", error);
     if (createdAliasId) {
       // The alias was saved but the link was not: keep the dialog open with that alias selected,
       // so "Додати" retries only the link instead of creating the alias again.
       await workspaceSync.waitFor(() => aliases.some((alias) => alias.id === createdAliasId));
+      if (!authSession.isCurrent(session)) return;
       populateAssociationAliasOptions(selectedIdentifierForAlias.id, createdAliasId);
       updateAssociationDialogFields();
     }
@@ -786,14 +844,10 @@ if (!firebaseConfigured) {
 } else {
   showLoading();
   observeAuth((user) => {
-    if (user) {
-      showApplication(user);
-      // One set of listeners per signed-in user; start() itself also closes any previous set.
-      if (syncedUid !== user.uid || !workspaceSync.isActive()) startWorkspaceSync(user.uid);
-    } else {
-      stopWorkspaceSync();
-      showLogin();
-    }
+    // The session clears the previous user's state before another account's data is loaded.
+    authSession.userChanged(user);
+    if (user) showApplication(user);
+    else showLogin();
   }, (error) => {
     showAuthStateError(getAuthErrorMessage(error, "Не вдалося перевірити стан входу. Перезавантажте сторінку або зверніться до адміністратора."));
   });
