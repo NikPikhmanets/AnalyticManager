@@ -1,84 +1,88 @@
+# Чек-лист рев'ю коду — AnalitycManager (версія 2, «Блокноти»)
 
-# Code Review Checklist — AnalitycManager
+Проходь його після кожного суттєвого зміни й кожного завершеного етапу.
 
-Review every substantial implementation and every completed development phase.
+## 1. Архітектура
 
-## 1. Architecture
+- [ ] Відповідальності розділені: UI, автентифікація, доступ до даних, чисті модулі (ID, частоти, імпорт, дублікати, пошук).
+- [ ] Немає зайвих абстракцій і залежностей (з бібліотек виконання лише Firebase SDK і SortableJS).
+- [ ] Застосунок працює без збирача.
+- [ ] Від старої моделі (групи, псевдоніми, ідентифікатори, зв'язки) не лишилося коду, тестів чи розмітки.
 
-- [ ] Responsibilities are separated logically.
-- [ ] No unnecessary abstractions.
-- [ ] No unnecessary dependencies.
-- [ ] Firebase access is separated from UI rendering.
-- [ ] Authentication logic is separated from application logic.
-- [ ] Code is readable and maintainable.
+## 2. Відповідність специфікації та прототипу
 
-## 2. Functionality
+- [ ] UI відповідає `docs/prototype/index.html`, відмінності лише ті, що в PROJECT_PROMPT.md §3.1.
+- [ ] Частоти: окремий рядок під назвою, валідація в одній функції, нулі в кінці збережені.
+- [ ] ID: лише цифри, зберігаються рядком `12/32/65`, нулі на початку прибрані, нечислові підсвічуються.
+- [ ] Клавіатура, вставка кількох рядків, скасування видалення працюють як у прототипі.
+- [ ] Пошук: числовий запит знаходить точний ID, текстовий — підрядок у позивному, примітці, назві, частотах; збіги підсвічуються.
+- [ ] Вкладки «Блокноти» і «Журнал змін», перемикач теми працюють.
 
-- [ ] All requested features are implemented.
-- [ ] Both display modes work.
-- [ ] Group filtering works correctly.
-- [ ] Search works in both modes.
-- [ ] Clipboard operations provide feedback.
-- [ ] Create and rename operations work correctly; relationship removal deletes only its link document.
+## 3. Ролі та безпека
 
-## 3. Data Integrity
+- [ ] Вхід за логіном (службовий email), реєстрації немає.
+- [ ] Роль береться з `config/access`, користувач без ролі бачить «Немає доступу».
+- [ ] Viewer: нічого не редагує, але може перетягувати й закріплювати картки (особисте розташування), експортувати JSON і дивитися журнал.
+- [ ] Редагування, видалення, перетягування рядків та імпорт доступні лише editor, і це **перевіряють правила**, а не тільки UI.
+- [ ] `auditEvents` не можна змінити чи видалити.
+- [ ] Чужий `userLayouts` недоступний.
+- [ ] API-ключ не закомічено, Admin SDK у клієнті відсутній.
+- [ ] Тести правил в емуляторі проходять.
 
-- [ ] Aliases belong to exactly one group.
-- [ ] Identifiers are stored as strings.
-- [ ] Identifiers can be shared across aliases.
-- [ ] Duplicate relationships are prevented.
-- [ ] Shared identifiers are reused across aliases.
-- [ ] No group, alias, or identifier deletion or soft deletion; link removal never deletes a shared identifier or cleans up unused identifiers.
-- [ ] Concurrent modifications are considered.
+## 4. Цілісність даних і синхронізація
 
-## 4. Security
+- [ ] Записи лише точкові (field paths або `deleteField`). Весь `workspace/main` ніколи не перезаписується.
+- [ ] Кожна зміна збільшує `version`, оновлює `meta/state` і пише подію журналу в тій самій транзакції чи пакеті.
+- [ ] Перенесення рядка між блокнотами атомарне.
+- [ ] Дублікати трьох типів обробляються за §9. Додавання та імпорт ідуть через транзакцію.
+- [ ] Офлайн-правки синхронізуються, а можливі дублікати після синхронізації позначаються.
+- [ ] Одночасні правки різних рядків не затирають одна одну. Правка того самого поля дає підказку.
+- [ ] Ре-рендер не скидає фокус у клітинці, яку редагують.
+- [ ] Показ заповнення документа та попередження на 70% працюють.
 
-- [ ] Authentication is required.
-- [ ] No public registration exists.
-- [ ] Firestore Security Rules are restrictive.
-- [ ] No Admin SDK credentials are exposed.
-- [ ] No passwords are stored in Firestore.
-- [ ] Sensitive configuration is not committed.
+## 5. Ліміти Firestore
 
-## 5. JavaScript Quality
+- [ ] Один слухач на `workspace/main`, один на `userLayouts/{uid}`. Журнал читається лише при відкритті вкладки, з пагінацією.
+- [ ] Немає запитів у циклах і повторного підписування при рендері.
+- [ ] Набір тексту в клітинці не генерує запис на кожну літеру (дебаунс або запис при виході з клітинки).
+- [ ] Поле `notebooks` виключене з індексації (`firestore.indexes.json`).
 
-- [ ] No unnecessary global variables.
-- [ ] ES modules are used correctly.
-- [ ] Async operations handle errors.
-- [ ] User input is validated.
-- [ ] Dynamic content is rendered safely.
-- [ ] Event listeners are managed correctly.
-- [ ] No obvious memory leaks.
+## 6. Імпорт та експорт
 
-## 6. UI and UX
+- [ ] `parseImport` — чиста функція з тестами: назва, необов'язкові частоти, рядки з комами, коми в примітці, лапки, BOM, порожні рядки, помилки з номером рядка.
+- [ ] Попередній перегляд показує блокноти, рядки, наявні блокноти з тією ж назвою, дублікати, помилки, і без підтвердження нічого не записує.
+- [ ] Експорт: перегляд, копіювання і файл з локальною датою в назві. Формат відповідає §8.1.
 
-- [ ] Loading states are present.
-- [ ] Empty states are meaningful.
-- [ ] Error messages are understandable.
-- [ ] No group, alias, or global identifier deletion controls or dialogs are present; relationship removal is scoped to unlinking only.
-- [ ] Interface is responsive.
-- [ ] Controls have clear labels.
-- [ ] No unnecessary visual clutter.
+## 7. Якість JavaScript
 
-## 7. Testing
+- [ ] Немає зайвих глобальних змінних. ES modules використовуються коректно.
+- [ ] Асинхронні операції обробляють помилки, і користувач бачить зрозуміле повідомлення українською.
+- [ ] Дані з бази виводяться як текст (`textContent` або екранування), без вставки HTML.
+- [ ] Слухачі подій і `onSnapshot` знімаються при виході з акаунта.
+- [ ] Після виходу не лишається даних попереднього користувача в DOM чи пам'яті.
 
-- [ ] Relevant functionality has been tested.
-- [ ] Edge cases have been considered.
-- [ ] Existing functionality still works.
-- [ ] No known regression has been introduced.
-- [ ] Manual testing requirements are documented.
+## 8. Тестування
 
-## 8. Review Report
+- [ ] `npm test` (чисті модулі) і `npm run test:rules` (емулятор) проходять.
+- [ ] Вручну перевірено:
+  - [ ] дві вкладки одночасно;
+  - [ ] editor і viewer;
+  - [ ] офлайн;
+  - [ ] перетягування між блокнотами;
+  - [ ] імпорт;
+  - [ ] експорт;
+  - [ ] журнал.
+- [ ] Вимоги до ручного тестування описані в README.
 
-For each review, provide:
+## 9. Звіт рев'ю
 
-1. Critical issues.
-2. Major issues.
-3. Minor issues.
-4. Security concerns.
-5. Missing tests.
-6. Recommended improvements.
+Для кожного рев'ю наведи:
 
-Do not mark an item as verified unless it has actually been checked.
+1. Критичні проблеми.
+2. Суттєві проблеми.
+3. Дрібні проблеми.
+4. Питання безпеки.
+5. Відсутні тести.
+6. Рекомендовані покращення.
 
-Do not hide known issues or claim that untested functionality works.
+Не позначай пункт перевіреним, якщо його справді не перевіряли. Не приховуй відомі проблеми й не стверджуй, що неперевірене працює.

@@ -25,3 +25,4 @@ out/
 # Firebase service account files
 *-service-account*.json
 serviceAccountKey.json
+/web/js/firebase-api-key.mjs

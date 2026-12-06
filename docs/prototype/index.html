@@ -1,0 +1,304 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Блокноти позивних</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Golos+Text:wght@400;500;600;700&display=swap">
+<style>
+/* VOICE: тихий робочий інструмент у дусі Keep, нічого зайвого навколо карток
+   IDEA: сіра дошка з паперовими картками-таблицями, які перекладають рукою
+   PICTURE: сама сітка карток одразу під рядком створення
+   COLOUR and TYPE: сіра дошка, білі та пастельні картки Keep, жовтий акцент #f5b400; Golos Text
+   LAYOUT: липка шапка з пошуком і режимом, рядок «Створити блокнот», сітка auto-fill */
+:root{color-scheme:light dark;--bg:light-dark(#f1f3f4,#141517);--ink:light-dark(#202124,#e8eaed);--mute:light-dark(#5f6368,#9aa0a6);--line:light-dark(#dadce0,#3c4043);--acc:#f5b400;--card:light-dark(#ffffff,#202124);--hov:light-dark(rgba(0,0,0,.06),rgba(255,255,255,.08));--panel:light-dark(#ffffff,#202124)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 "Golos Text",system-ui,sans-serif;overflow-x:clip}
+button,input{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:2px solid var(--acc);outline-offset:1px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body data-mode="editor">
+
+<style>
+.top{position:sticky;top:0;z-index:20;background:var(--bg);border-bottom:1px solid var(--line);display:flex;align-items:center;gap:14px;padding:10px max(2vw,14px);flex-wrap:wrap}
+.brand{display:flex;align-items:center;gap:10px;font-weight:600;font-size:20px;margin-right:6px}
+.logo{width:34px;height:34px;border-radius:8px;background:var(--acc);display:grid;place-items:center;color:#202124}
+.srch{flex:1 1 320px;max-width:640px;display:flex;align-items:center;gap:8px;background:var(--hov);border-radius:10px;padding:0 12px}
+.srch input{flex:1;border:0;background:none;padding:11px 0;font-size:16px;outline:none}
+.srch:focus-within{background:var(--panel);box-shadow:0 1px 3px rgba(0,0,0,.25)}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:999px;overflow:hidden}
+.seg button{border:0;background:none;padding:7px 14px;font-size:14px;color:var(--mute)}
+.seg button[aria-pressed=true]{background:var(--acc);color:#202124;font-weight:600}
+.tb{border:1px solid var(--line);background:var(--panel);border-radius:8px;padding:7px 14px;font-size:14px}
+.tb:hover{background:var(--hov)}
+.stats{color:var(--mute);font-size:13px;white-space:nowrap}
+.ro-badge{display:none;font-size:12px;font-weight:600;padding:4px 10px;border-radius:999px;background:var(--hov);color:var(--mute)}
+[data-mode=viewer] .ro-badge{display:inline-block}
+</style>
+<header class="top">
+  <div class="brand"><span class="logo"><svg width="20" height="20" viewBox="0 0 24 24"><path fill="currentColor" d="M4 4h16v3H4zm0 5h7v11H4zm9 0h7v5h-7zm0 7h7v4h-7z"/></svg></span>Блокноти</div>
+  <label class="srch"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M15.5 14h-.8l-.3-.3A6.5 6.5 0 1 0 9.5 16a6.5 6.5 0 0 0 4.2-1.6l.3.3v.8l5 5 1.5-1.5-5-5zm-6 0a4.5 4.5 0 1 1 0-9 4.5 4.5 0 0 1 0 9z"/></svg><input id="q" type="search" placeholder="Пошук: позивний, примітка або точний ID (напр. 265)" autocomplete="off"></label>
+  <span class="stats" id="stats"></span>
+  <span class="ro-badge">Лише читання</span>
+  <div class="seg" role="group" aria-label="Роль"><button data-mode="editor" aria-pressed="true">Редактор</button><button data-mode="viewer" aria-pressed="false">Читач</button></div>
+  <button class="tb" id="json">JSON</button>
+</header>
+
+<style>
+main{max-width:1440px;margin:0 auto;padding:22px max(2vw,14px) 80px}
+.new{max-width:600px;margin:0 auto 10px;display:flex;align-items:center;background:var(--panel);border-radius:10px;box-shadow:0 1px 3px rgba(0,0,0,.2),0 1px 2px rgba(0,0,0,.12);padding:0 6px 0 16px}
+.new input{flex:1;border:0;background:none;padding:13px 0;font-size:16px;outline:none}
+[data-mode=viewer] .new{display:none}
+.hint{text-align:center;color:var(--mute);font-size:13px;margin:0 0 22px}
+.lbl{font-size:11px;font-weight:600;letter-spacing:.04em;color:var(--mute);margin:18px 4px 8px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(330px,1fr));gap:16px;align-items:start;min-height:20px}
+.empty{text-align:center;color:var(--mute);padding:60px 0;font-size:16px}
+</style>
+<main>
+  <div class="new"><input id="new" placeholder="Створити блокнот… (введіть назву і натисніть Enter)" autocomplete="off"><button class="ib" id="newb" title="Створити блокнот" aria-label="Створити блокнот"><svg width="22" height="22" viewBox="0 0 24 24"><path fill="currentColor" d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6z"/></svg></button></div>
+  <p class="hint">Приклад даних. Усе зберігається лише в цьому браузері. Перетягуйте картки за порожнє місце або за ⠿ у рядках.</p>
+  <div class="lbl" id="lp">ЗАКРІПЛЕНІ</div>
+  <div class="grid" id="gp"></div>
+  <div class="lbl" id="lo">ІНШІ</div>
+  <div class="grid" id="go"></div>
+  <div class="empty" id="empty" hidden></div>
+</main>
+
+<style>
+.card{position:relative;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:8px 6px 6px;cursor:grab;transition:box-shadow .15s}
+.card:hover{box-shadow:0 1px 3px rgba(0,0,0,.25),0 4px 10px rgba(0,0,0,.12)}
+[data-mode=viewer] .card,.searching .card{cursor:default}
+.card:not(.c-def){border-color:transparent}
+.c-def{--card:light-dark(#ffffff,#202124)}.c-red{--card:light-dark(#faafa8,#77172e)}.c-orange{--card:light-dark(#f39f76,#692b17)}.c-yellow{--card:light-dark(#fff8b8,#7c4a03)}.c-green{--card:light-dark(#e2f6d3,#264d3b)}.c-teal{--card:light-dark(#b4ddd3,#0c625d)}.c-blue{--card:light-dark(#aeccdc,#256377)}.c-purple{--card:light-dark(#d3bfdb,#472e5b)}
+.ch{display:flex;align-items:center;gap:4px;padding:0 2px 4px 6px}
+.ttl{flex:1;border:0;background:none;font-size:17px;font-weight:600;padding:6px 4px;border-radius:6px;cursor:text}
+.ib{width:34px;height:34px;flex:none;border:0;border-radius:50%;background:none;display:grid;place-items:center;color:var(--mute)}
+.ib:hover{background:var(--hov);color:var(--ink)}
+.pin{opacity:0}.pin.on{opacity:1;color:var(--ink)}
+.card:hover .pin,.card:focus-within .pin{opacity:1}
+table{width:100%;border-collapse:collapse;table-layout:fixed}
+.w0{width:22px}.w1{width:33%}.w2{width:27%}
+th{font-size:12px;font-weight:500;color:var(--mute);text-align:left;padding:2px 6px 4px}
+tbody tr{border-top:1px solid color-mix(in srgb,var(--ink) 9%,transparent)}
+td{padding:0}
+td input{width:100%;border:0;background:none;padding:6px;border-radius:5px;cursor:text;text-overflow:ellipsis}
+td input:focus{background:var(--hov);outline:none}
+.num{font-variant-numeric:tabular-nums;letter-spacing:.01em}
+.rgrip{display:grid;place-items:center;width:20px;height:30px;color:var(--mute);opacity:0;cursor:grab}
+tr:hover .rgrip{opacity:.7}
+.rx .ib{width:24px;height:24px;font-size:17px;opacity:0}
+tr:hover .rx .ib,tr:focus-within .rx .ib{opacity:1}
+tr.hit td{background:color-mix(in srgb,var(--acc) 32%,transparent)}
+.cf{display:flex;align-items:center;gap:4px;margin-top:4px;padding-left:4px;min-height:36px}
+.radd{border:0;background:none;color:var(--mute);padding:6px 8px;border-radius:6px;font-size:14px}
+.radd:hover{background:var(--hov);color:var(--ink)}
+.cnt{margin-left:auto;color:var(--mute);font-size:12px;padding-right:4px}
+.tools{display:flex;opacity:0;transition:opacity .15s}
+.card:hover .tools,.card:focus-within .tools,.card.open .tools{opacity:1}
+.pal{display:none;position:absolute;right:8px;bottom:44px;z-index:5;gap:6px;padding:8px;background:var(--panel);border-radius:10px;box-shadow:0 2px 10px rgba(0,0,0,.3)}
+.card.open .pal{display:flex}
+.sw{width:28px;height:28px;border-radius:50%;border:2px solid transparent;background:var(--card)}
+.sw.c-def{border-color:var(--line)}
+.sw.on{border-color:#a142f4}
+.sortable-ghost{opacity:.3}
+.sortable-chosen{box-shadow:0 6px 20px rgba(0,0,0,.3)}
+tr.sortable-chosen{box-shadow:none;background:var(--hov)}
+[data-mode=viewer] .edit{display:none!important}
+[data-mode=viewer] input::placeholder{color:transparent}
+</style>
+
+<style>
+.toast{position:fixed;left:20px;bottom:20px;z-index:40;display:flex;align-items:center;gap:14px;background:#323232;color:#fff;padding:12px 16px;border-radius:6px;box-shadow:0 3px 10px rgba(0,0,0,.35);transform:translateY(140%);transition:transform .2s}
+.toast.on{transform:none}
+.toast button{border:0;background:none;color:var(--acc);font-weight:600}
+.ov{position:fixed;inset:0;z-index:50;background:rgba(0,0,0,.45);display:none;place-items:center;padding:16px}
+.ov.on{display:grid}
+.dlg{background:var(--panel);border-radius:12px;width:min(760px,100%);max-height:90vh;display:flex;flex-direction:column;box-shadow:0 10px 40px rgba(0,0,0,.4)}
+.dh{display:flex;align-items:center;gap:8px;padding:14px 16px;border-bottom:1px solid var(--line)}
+.dh h2{font-size:17px;margin:0 auto 0 0}
+.dlg pre{margin:0;padding:14px 16px;overflow:auto;font:13px/1.5 ui-monospace,Consolas,monospace;flex:1}
+.dlg p{margin:0;padding:10px 16px;color:var(--mute);font-size:13px;border-top:1px solid var(--line)}
+</style>
+<div class="toast" id="toast" role="status"><span id="tmsg"></span><button id="tun">Скасувати</button></div>
+<div class="ov" id="ov"><div class="dlg" role="dialog" aria-modal="true" aria-labelledby="dt">
+  <div class="dh"><h2 id="dt">Експорт у JSON</h2><button class="tb" id="copy">Копіювати</button><button class="tb edit" id="reset">Скинути до прикладу</button><button class="ib" id="close" aria-label="Закрити">✕</button></div>
+  <pre id="out"></pre>
+  <p>У поле <code>ids</code> потрапляють усі числа з колонки ID, у <code>idsRaw</code> текст, як його ввели. Порожні рядки не експортуються.</p>
+</div></div>
+
+<script src="lib/Sortable.min.js"></script>
+<script>
+{
+const KEY='kb-notebooks-v1';
+const PAL=['def','red','orange','yellow','green','teal','blue','purple'];
+const PALN={def:'Без кольору',red:'Червоний',orange:'Помаранчевий',yellow:'Жовтий',green:'Зелений',teal:'Бірюзовий',blue:'Синій',purple:'Фіолетовий'};
+const IC={
+ pin:'<svg width="18" height="18" viewBox="0 0 24 24"><path fill="currentColor" d="M16 9V4h1V2H7v2h1v5c0 1.66-1.34 3-3 3v2h5.97v7l1 1 1-1v-7H19v-2c-1.66 0-3-1.34-3-3z"/></svg>',
+ pal:'<svg width="18" height="18" viewBox="0 0 24 24"><path fill="currentColor" d="M12 3a9 9 0 0 0 0 18c.83 0 1.5-.67 1.5-1.5 0-.39-.15-.74-.39-1.01-.23-.26-.38-.61-.38-.99 0-.83.67-1.5 1.5-1.5H16c2.76 0 5-2.24 5-5 0-4.42-4.03-8-9-8zm-5.5 9a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3zm3-4a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3zm5 0a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3zm3 4a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3z"/></svg>',
+ del:'<svg width="18" height="18" viewBox="0 0 24 24"><path fill="currentColor" d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg>',
+ grip:'<svg width="10" height="16" viewBox="0 0 10 16"><g fill="currentColor"><circle cx="2" cy="3" r="1.5"/><circle cx="8" cy="3" r="1.5"/><circle cx="2" cy="8" r="1.5"/><circle cx="8" cy="8" r="1.5"/><circle cx="2" cy="13" r="1.5"/><circle cx="8" cy="13" r="1.5"/></g></svg>'
+};
+const $=s=>document.querySelector(s);
+const uid=()=>Math.random().toString(36).slice(2,10);
+const R=(c,i,n='')=>({id:uid(),callsign:c,ids:i,note:n});
+const sample=()=>[
+ {id:uid(),title:'Північ',color:'def',pinned:true,rows:[R('Рыжий','4'),R('Черкес','9/30/265','АРХІП ще виходив на цій ід'),R('Диба','11/47/94'),R('КИТАЙ','14'),R('Юрист','17'),R('Бек/Первий','37')]},
+ {id:uid(),title:'Схід',color:'yellow',pinned:false,rows:[R('Сокіл','52/61'),R('Мороз','8'),R('Тайфун','23/104','змінив позивний у листопаді'),R('Лис','71')]},
+ {id:uid(),title:'Резерв',color:'teal',pinned:false,rows:[R('Граф','3/19'),R('Шершень','88'),R('Кедр','40/41/42','тимчасово')]},
+ {id:uid(),title:'Зв’язок',color:'def',pinned:false,rows:[R('Ромашка','100'),R('Берег','12/265')]}
+];
+let S=null;
+try{S=JSON.parse(localStorage.getItem(KEY))}catch(e){}
+if(!S||!Array.isArray(S.notebooks))S={notebooks:sample()};
+let mode='editor',q='',undo=null,sorts=[],st;
+const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}};
+const saveSoon=()=>{clearTimeout(st);st=setTimeout(save,300)};
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const parseIds=s=>(String(s).match(/\d+/g)||[]).map(Number);
+const isEmpty=r=>!r.callsign.trim()&&!r.ids.trim()&&!r.note.trim();
+const byId=id=>S.notebooks.find(n=>n.id===id);
+const plural=(n,a,b,c)=>{const m=n%10,h=n%100;return n+' '+(m===1&&h!==11?a:m>=2&&m<=4&&(h<12||h>14)?b:c)};
+const isNumQ=()=>/^\d+$/.test(q);
+const hit=r=>{if(!q)return false;if(isNumQ())return parseIds(r.ids).includes(+q);const t=q.toLowerCase();return [r.callsign,r.ids,r.note].some(v=>v.toLowerCase().includes(t))};
+const match=nb=>!q||(!isNumQ()&&nb.title.toLowerCase().includes(q.toLowerCase()))||nb.rows.some(hit);
+const cntTxt=nb=>plural(nb.rows.filter(r=>!isEmpty(r)).length,'запис','записи','записів');
+
+function rowHTML(r){
+ const ro=mode==='viewer'?' readonly':'';
+ return `<tr data-id="${esc(r.id)}" class="${hit(r)?'hit':''}"><td><span class="rgrip edit" title="Перетягнути рядок">${IC.grip}</span></td>`+
+ `<td><input data-f="callsign" value="${esc(r.callsign)}" placeholder="Позивний" aria-label="Позивний"${ro}></td>`+
+ `<td><input data-f="ids" class="num" value="${esc(r.ids)}" placeholder="9/30/265" aria-label="Список ID"${ro}></td>`+
+ `<td><input data-f="note" value="${esc(r.note)}" title="${esc(r.note)}" placeholder="Примітка" aria-label="Примітка"${ro}></td>`+
+ `<td class="rx"><button class="ib rdel edit" title="Видалити рядок" aria-label="Видалити рядок">×</button></td></tr>`;
+}
+function cardHTML(nb){
+ const ro=mode==='viewer'?' readonly':'';
+ return `<article class="card c-${esc(nb.color)}" data-id="${esc(nb.id)}">`+
+ `<div class="ch"><input class="ttl" value="${esc(nb.title)}" placeholder="Назва блокнота" aria-label="Назва блокнота"${ro}>`+
+ `<button class="ib pin edit ${nb.pinned?'on':''}" title="${nb.pinned?'Відкріпити':'Закріпити'}" aria-label="${nb.pinned?'Відкріпити':'Закріпити'}">${IC.pin}</button></div>`+
+ `<table><colgroup><col class="w0"><col class="w1"><col class="w2"><col><col class="w0"></colgroup>`+
+ `<thead><tr><th></th><th>Позивний</th><th>ID</th><th>Примітка</th><th></th></tr></thead>`+
+ `<tbody data-nb="${esc(nb.id)}">${nb.rows.map(rowHTML).join('')}</tbody></table>`+
+ `<div class="cf"><button class="radd edit">+ Рядок</button><span class="cnt">${cntTxt(nb)}</span>`+
+ `<span class="tools edit"><button class="ib pbtn" title="Колір" aria-label="Колір">${IC.pal}</button><button class="ib cdel" title="Видалити блокнот" aria-label="Видалити блокнот">${IC.del}</button></span>`+
+ `<div class="pal">${PAL.map(c=>`<button class="sw c-${c} ${c===nb.color?'on':''}" data-c="${c}" title="${PALN[c]}" aria-label="${PALN[c]}"></button>`).join('')}</div></div></article>`;
+}
+function stats(){
+ const n=S.notebooks.length,m=S.notebooks.reduce((a,nb)=>a+nb.rows.filter(r=>!isEmpty(r)).length,0);
+ $('#stats').textContent=`${plural(n,'блокнот','блокноти','блокнотів')} · ${plural(m,'позивний','позивні','позивних')}`;
+}
+function render(){
+ document.body.dataset.mode=mode;
+ document.body.classList.toggle('searching',!!q);
+ const vis=S.notebooks.filter(match),p=vis.filter(n=>n.pinned),o=vis.filter(n=>!n.pinned);
+ $('#gp').innerHTML=p.map(cardHTML).join('');
+ $('#go').innerHTML=o.map(cardHTML).join('');
+ $('#lp').hidden=$('#gp').hidden=!p.length;
+ $('#lo').hidden=!p.length||!o.length;
+ const em=$('#empty');em.hidden=!!vis.length;
+ em.textContent=q?`Нічого не знайдено за запитом «${q}»`:'Блокнотів ще немає. Створіть перший у рядку вгорі.';
+ stats();
+ sorts.forEach(s=>s.destroy());sorts=[];
+ if(mode!=='editor'||q||!window.Sortable)return;
+ for(const g of [$('#gp'),$('#go')])sorts.push(Sortable.create(g,{group:'cards',animation:160,filter:'input,button,.rgrip,.pal',preventOnFilter:false,onEnd:()=>setTimeout(cardsMoved)}));
+ for(const tb of document.querySelectorAll('tbody[data-nb]'))sorts.push(Sortable.create(tb,{group:'rows',handle:'.rgrip',animation:140,emptyInsertThreshold:24,onEnd:()=>setTimeout(rowsMoved)}));
+}
+function cardsMoved(){
+ const pin=[...$('#gp').children].map(e=>e.dataset.id),oth=[...$('#go').children].map(e=>e.dataset.id);
+ S.notebooks=[...pin.map(id=>Object.assign(byId(id),{pinned:true})),...oth.map(id=>Object.assign(byId(id),{pinned:false}))];
+ save();render();
+}
+function rowsMoved(){
+ const all={};S.notebooks.forEach(n=>n.rows.forEach(r=>all[r.id]=r));
+ document.querySelectorAll('tbody[data-nb]').forEach(tb=>{byId(tb.dataset.nb).rows=[...tb.children].map(tr=>all[tr.dataset.id]).filter(Boolean)});
+ S.notebooks.forEach(n=>{if(!n.rows.length)n.rows.push(R('',''))});
+ save();render();
+}
+function focusCell(id,f,end){
+ const el=document.querySelector(`tr[data-id="${CSS.escape(id)}"] input[data-f="${f}"]`);
+ if(!el)return;el.focus();if(end){const l=el.value.length;el.setSelectionRange(l,l)}
+}
+let tt;
+function toast(msg,fn){undo=fn||null;$('#tmsg').textContent=msg;$('#tun').hidden=!fn;$('#toast').classList.add('on');clearTimeout(tt);tt=setTimeout(()=>{$('#toast').classList.remove('on');undo=null},6000)}
+function parseLine(l){
+ if(l.includes('\t')){const [c='',i='',n='']=l.split('\t');return R(c.trim(),i.trim(),n.trim())}
+ const m=l.match(/^(.+?)\s+(\d+(?:\s*[\/,]\s*\d+)*)\s*(.*)$/);
+ if(!m)return R(l,'');
+ return R(m[1].trim(),m[2].replace(/\s+/g,''),m[3].trim().replace(/^\((.*)\)$/,'$1'));
+}
+function createNb(){
+ const t=$('#new');const nb={id:uid(),title:t.value.trim(),color:'def',pinned:false,rows:[R('','')]};
+ const i=S.notebooks.findIndex(n=>!n.pinned);S.notebooks.splice(i<0?S.notebooks.length:i,0,nb);
+ t.value='';q='';$('#q').value='';save();render();focusCell(nb.rows[0].id,'callsign');
+}
+const exportData=()=>({exportedAt:new Date().toISOString(),notebooks:S.notebooks.map((n,i)=>({id:n.id,title:n.title,order:i,pinned:n.pinned,color:n.color,entries:n.rows.filter(r=>!isEmpty(r)).map(r=>({callsign:r.callsign.trim(),ids:parseIds(r.ids),idsRaw:r.ids.trim(),note:r.note.trim()}))}))});
+const openDlg=()=>{$('#out').textContent=JSON.stringify(exportData(),null,2);$('#copy').textContent='Копіювати';$('#ov').classList.add('on')};
+const closeDlg=()=>$('#ov').classList.remove('on');
+
+document.addEventListener('input',e=>{
+ const t=e.target;
+ if(t.id==='q'){q=t.value.trim();render();return}
+ const card=t.closest&&t.closest('.card');if(!card||mode!=='editor')return;
+ const nb=byId(card.dataset.id);
+ if(t.classList.contains('ttl'))nb.title=t.value;
+ else if(t.dataset.f){const r=nb.rows.find(x=>x.id===t.closest('tr').dataset.id);r[t.dataset.f]=t.value;if(t.dataset.f==='note')t.title=t.value;card.querySelector('.cnt').textContent=cntTxt(nb)}
+ saveSoon();stats();
+});
+document.addEventListener('click',e=>{
+ document.querySelectorAll('.card.open').forEach(c=>{if(!c.contains(e.target))c.classList.remove('open')});
+ if(e.target.id==='ov'){closeDlg();return}
+ const b=e.target.closest('button');if(!b)return;
+ if(b.dataset.mode){mode=b.dataset.mode;document.querySelectorAll('.seg button').forEach(x=>x.setAttribute('aria-pressed',x===b));render();return}
+ if(b.id==='json')return openDlg();
+ if(b.id==='close')return closeDlg();
+ if(b.id==='newb')return createNb();
+ if(b.id==='tun'){if(undo){const f=undo;undo=null;f()}$('#toast').classList.remove('on');return}
+ if(b.id==='copy'){navigator.clipboard.writeText($('#out').textContent).then(()=>b.textContent='Скопійовано',()=>b.textContent='Виділіть текст вручну');return}
+ if(b.id==='reset'){const old=S;S={notebooks:sample()};save();render();openDlg();toast('Дані скинуто до прикладу',()=>{S=old;save();render();openDlg()});return}
+ const card=b.closest('.card');if(!card||mode!=='editor')return;
+ const nb=byId(card.dataset.id);
+ if(b.classList.contains('pin')){S.notebooks.splice(S.notebooks.indexOf(nb),1);nb.pinned=!nb.pinned;const i=nb.pinned?0:S.notebooks.findIndex(n=>!n.pinned);S.notebooks.splice(i<0?S.notebooks.length:i,0,nb);save();render()}
+ else if(b.classList.contains('pbtn'))card.classList.toggle('open');
+ else if(b.classList.contains('sw')){nb.color=b.dataset.c;save();render()}
+ else if(b.classList.contains('cdel')){const i=S.notebooks.indexOf(nb);S.notebooks.splice(i,1);save();render();toast(`Блокнот «${nb.title||'без назви'}» видалено`,()=>{S.notebooks.splice(i,0,nb);save();render()})}
+ else if(b.classList.contains('radd')){const r=R('','');nb.rows.push(r);save();render();focusCell(r.id,'callsign')}
+ else if(b.classList.contains('rdel')){const i=nb.rows.findIndex(r=>r.id===b.closest('tr').dataset.id),r=nb.rows[i];nb.rows.splice(i,1);if(!nb.rows.length)nb.rows.push(R('',''));save();render();if(!isEmpty(r))toast(`Рядок «${r.callsign||r.ids}» видалено`,()=>{nb.rows=nb.rows.filter(x=>!isEmpty(x));nb.rows.splice(i,0,r);save();render()})}
+});
+document.addEventListener('keydown',e=>{
+ const t=e.target;
+ if(e.key==='Escape'){closeDlg();document.querySelectorAll('.card.open').forEach(c=>c.classList.remove('open'));return}
+ if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='z'&&undo&&!(t.tagName==='INPUT')){e.preventDefault();$('#tun').click();return}
+ if(t.id==='new'&&e.key==='Enter'){e.preventDefault();createNb();return}
+ if(mode!=='editor'||t.tagName!=='INPUT')return;
+ const card=t.closest('.card');if(!card)return;
+ const nb=byId(card.dataset.id);
+ if(t.classList.contains('ttl')){if(e.key==='Enter'||e.key==='ArrowDown'){e.preventDefault();focusCell(nb.rows[0].id,'callsign')}return}
+ const f=t.dataset.f;if(!f)return;
+ const i=nb.rows.findIndex(r=>r.id===t.closest('tr').dataset.id);
+ if(e.key==='Enter'){e.preventDefault();const r=R('','');nb.rows.splice(i+1,0,r);save();render();focusCell(r.id,'callsign')}
+ else if(e.key==='ArrowDown'&&nb.rows[i+1]){e.preventDefault();focusCell(nb.rows[i+1].id,f)}
+ else if(e.key==='ArrowUp'&&i>0){e.preventDefault();focusCell(nb.rows[i-1].id,f)}
+ else if(e.key==='Backspace'&&t.value===''&&isEmpty(nb.rows[i])&&nb.rows.length>1){e.preventDefault();nb.rows.splice(i,1);save();render();focusCell(nb.rows[Math.max(0,i-1)].id,f,true)}
+});
+document.addEventListener('paste',e=>{
+ const t=e.target;if(mode!=='editor'||!t.dataset||!t.dataset.f)return;
+ const txt=(e.clipboardData||{}).getData?e.clipboardData.getData('text'):'';
+ if(!/[\n\t]/.test(txt))return;
+ e.preventDefault();
+ const nb=byId(t.closest('.card').dataset.id),i=nb.rows.findIndex(r=>r.id===t.closest('tr').dataset.id);
+ const rows=txt.split(/\r?\n/).map(l=>l.trim()).filter(Boolean).map(parseLine);
+ if(!rows.length)return;
+ const empty=isEmpty(nb.rows[i]);nb.rows.splice(empty?i:i+1,empty?1:0,...rows);
+ save();render();focusCell(rows[rows.length-1].id,'callsign',true);
+ toast(`Вставлено ${plural(rows.length,'рядок','рядки','рядків')}`);
+});
+render();
+}
+</script>
+</body>
+</html>
