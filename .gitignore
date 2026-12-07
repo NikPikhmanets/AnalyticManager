@@ -26,3 +26,6 @@ out/
 *-service-account*.json
 serviceAccountKey.json
 /web/js/firebase-api-key.mjs
+
+# Local Claude Code settings
+.claude/

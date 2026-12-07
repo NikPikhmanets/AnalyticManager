@@ -1,0 +1,6 @@
+{
+  "projects": {
+    "dev": "analyticmanager-dev",
+    "prod": "analyticmanager-2780d"
+  }
+}

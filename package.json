@@ -1,9 +1,13 @@
 {
   "type": "module",
   "scripts": {
-    "test": "node --test tests/auth-errors.test.mjs tests/audit.test.mjs tests/data-config.test.mjs tests/firebase-config.test.mjs tests/identifier-ids.test.mjs tests/search.test.mjs tests/validation.test.mjs",
-    "test:rules": "firebase emulators:exec --only firestore --project demo-analitycmanager \"node --test tests/firestore-rules.test.mjs\"",
-    "test:all": "npm test && npm run test:rules"
+    "test": "node --test \"tests/*.test.mjs\"",
+    "test:rules": "firebase emulators:exec --only firestore --project demo-analyticmanager \"node --test tests/rules/\"",
+    "test:all": "npm test && npm run test:rules",
+    "emulators": "firebase emulators:start --only auth,firestore,hosting --project demo-analyticmanager",
+    "seed:emulator": "node scripts/seed-emulator.mjs",
+    "deploy:dev": "firebase deploy --project dev --only hosting,firestore:rules,firestore:indexes",
+    "deploy:prod": "firebase deploy --project prod --only hosting,firestore:rules,firestore:indexes"
   },
   "devDependencies": {
     "@firebase/rules-unit-testing": "^6.0.0",

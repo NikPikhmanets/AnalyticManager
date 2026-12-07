@@ -1,29 +1,26 @@
-const FIREBASE_AUTH_SDK = "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+import { loginToServiceEmail } from "./login.mjs";
 
-async function loadAuthDependencies() {
-  const [firebaseAuth, { auth }] = await Promise.all([
-    import(FIREBASE_AUTH_SDK),
-    import("./firebase.js")
-  ]);
-  return { firebaseAuth, auth };
-}
+// firebase.js is imported lazily: invalid logins are rejected without loading the SDK.
+const loadFirebase = () => import("./firebase.js").then((module) => module.getFirebaseServices());
 
 export async function observeAuth(onUser, onError) {
   try {
-    const { firebaseAuth, auth } = await loadAuthDependencies();
-    return firebaseAuth.onAuthStateChanged(auth, onUser, onError);
+    const { auth, authSdk } = await loadFirebase();
+    return authSdk.onAuthStateChanged(auth, onUser, onError);
   } catch (error) {
     onError(error);
     return () => {};
   }
 }
 
-export async function signIn(email, password) {
-  const { firebaseAuth, auth } = await loadAuthDependencies();
-  return firebaseAuth.signInWithEmailAndPassword(auth, email, password);
+// Accepts a login (not an email). Invalid logins are rejected before any Firebase request.
+export async function signIn(login, password) {
+  const email = loginToServiceEmail(login);
+  const { auth, authSdk } = await loadFirebase();
+  return authSdk.signInWithEmailAndPassword(auth, email, password);
 }
 
 export async function logOut() {
-  const { firebaseAuth, auth } = await loadAuthDependencies();
-  return firebaseAuth.signOut(auth);
+  const { auth, authSdk } = await loadFirebase();
+  return authSdk.signOut(auth);
 }

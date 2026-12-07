@@ -1,91 +1,71 @@
-# AnalitycManager
+# AnalyticManager
 
-A lightweight shared application for managing groups, aliases, and identifiers.
+Веб-застосунок для невеликої групи аналітиків: блокноти з позивними, ID та примітками, у стилі Google Keep. Специфікація — [`PROJECT_PROMPT.md`](PROJECT_PROMPT.md), еталон інтерфейсу — [`docs/prototype/index.html`](docs/prototype/index.html).
 
-## Technology
+**Стан:** етап 1 (основа): вхід за логіном, ролі з `config/access`, екран «Немає доступу», шапка, теми, вкладки. Блокноти, журнал, імпорт і експорт — наступні етапи.
 
-- HTML5, CSS3, and Vanilla JavaScript ES modules
-- Firebase Authentication
-- Cloud Firestore
-- Official Firebase Web SDK
+## Технології
 
-## Project Structure
+HTML, CSS і JavaScript (ES modules) без збирача; Firebase Authentication, Cloud Firestore, Firebase Hosting. Firebase Web SDK завантажується з gstatic, версія зафіксована в [`web/js/firebase.js`](web/js/firebase.js). npm потрібен лише для тестів, емуляторів і розгортання.
 
-```text
-AnalitycManager/
-├── AGENTS.md
-├── PROJECT_PROMPT.md
-├── CODE_REVIEW.md
-├── README.md
-├── firebase.json
-├── firestore.rules
-├── package.json
-├── package-lock.json
-├── tests/
-│   ├── auth-errors.test.mjs
-│   ├── audit.test.mjs
-│   ├── data-config.test.mjs
-│   ├── firestore-rules.test.mjs
-│   ├── firebase-config.test.mjs
-│   ├── identifier-ids.test.mjs
-│   ├── search.test.mjs
-│   └── validation.test.mjs
-└── web/
-    ├── index.html
-    ├── css/styles.css
-    └── js/
-        ├── app.js
-        ├── auth.js
-        ├── auth-errors.mjs
-        ├── data.js
-        ├── firebase-config.mjs
-        ├── firebase.js
-        ├── search.mjs
-        ├── ui.js
-        └── validation.mjs
+## Проєкти Firebase
+
+| Середовище | Проєкт | Адреси |
+|---|---|---|
+| dev | `analyticmanager-dev` | `analyticmanager-dev.web.app`, `localhost` |
+| prod | `analyticmanager-2780d` | `analyticmanager-2780d.web.app` |
+| емулятори | `demo-analyticmanager` | `localhost/?emulator` |
+
+Застосунок обирає проєкт за адресою сторінки ([`web/js/firebase-projects.mjs`](web/js/firebase-projects.mjs)). З невідомої адреси він показує помилку й не підключається ні до якого проєкту.
+
+### API-ключі
+
+Скопіюйте `web/js/firebase-api-key.example.mjs` у `web/js/firebase-api-key.mjs` і вставте Web API keys обох проєктів (Firebase Console → Project settings → General → Your apps). Файл git-ignored, але потрапляє на хостинг під час розгортання, тому має існувати локально. Веб-ключ Firebase не є секретом: дані захищають вхід і Security Rules. Рекомендовано обмежити кожен ключ у Google Cloud Console → APIs & Services → Credentials адресами свого проєкту.
+
+### Користувачі й ролі
+
+1. Authentication → Users → Add user: email `логін@analyticmanager.local` і пароль. Реєстрації в застосунку немає.
+2. Firestore → документ `config/access`:
+   ```
+   editors: ["nick@analyticmanager.local"]   (array of strings)
+   viewers: ["olha@analyticmanager.local"]
+   ```
+   Адреси — у нижньому регістрі, точно як у Authentication. Документ змінюється лише в консолі; зміна ролі набуває чинності після перезавантаження сторінки.
+
+Користувач без ролі бачить «Немає доступу. Зверніться до адміністратора».
+
+## Розробка
+
+Потрібні Node.js, Java 21+ (для емуляторів) і `npm install`.
+
+```powershell
+npm run emulators       # Auth, Firestore і Hosting локально, http://localhost:5000
+npm run seed:emulator   # в іншому терміналі: тестові акаунти й config/access
 ```
 
-## Development Status
+Відкрийте `http://localhost:5000/?emulator`. Тестові акаунти емулятора (пароль `test-password-1`): `editor` (редактор), `viewer` (лише читання), `stranger` (без ролі). Без `?emulator` сторінка на `localhost` працює з dev-проєктом.
 
-The web application supports group and alias management, identifier links, and relationship browsing in Alias → Identifiers and Identifier → Aliases modes. Both modes support an All groups default, group filtering, and case-insensitive partial search across group, alias, and identifier values. Result values can be copied to the clipboard. The dashboard includes compact navigation for Підрозділи and Історія змін, a full-width relationship list with contextual menus and dialogs, and light and dark themes. The selected theme is saved in local storage; first visits follow the system preference. Identifiers can be reused across aliases and unlinked without deleting the global identifier. Identifier values are stored as exact strings. Their document IDs are lowercase SHA-256 hex digests of the UTF-8 value; link IDs are SHA-256 digests of the UTF-8 string `${aliasId}\0${identifierId}`. Other clients must use the same algorithm to share records. Names are trimmed and checked case-insensitively within their required scope. Duplicate name checks read existing documents before writing, so concurrent clients can still race because the schema has no unique-name index. Firebase Auth, guarded initialization, and the responsive interface remain in place. Firebase authentication and Firestore connectivity have not been verified against a real project.
+## Тести
 
-Groups, aliases, and global identifiers cannot be deleted. A user can remove an alias-identifier relationship; this deletes only the link document and intentionally leaves the identifier record available for reuse. There is no automatic cleanup of unused identifiers.
+```powershell
+npm test             # чисті модулі (node --test)
+npm run test:rules   # Security Rules в емуляторі Firestore
+```
 
-## Requirements
+## Розгортання
 
-- Modern web browser with ES module support.
-- Firebase project with Email/Password Authentication enabled.
-- Cloud Firestore database.
-- A local HTTP server; do not open `index.html` with `file://`.
+Потрібен `firebase login` під акаунтом з доступом до проєктів. Проєкт завжди вказується явно:
 
-## Firebase Setup
+```powershell
+npm run deploy:dev
+npm run deploy:prod
+```
 
-Confirm that the Firebase web app configuration in `web/js/firebase-config.mjs` was supplied by the project administrator. If placeholders are present, the app displays a dedicated configuration error and keeps both login and application views hidden. Firestore reads and writes also stop with a configuration error before any Firestore operation. The web app configuration is not a service account credential. Never add Firebase Admin credentials or private keys to this client application.
+Розгортаються hosting, `firestore.rules` і `firestore.indexes.json`.
 
-Create authorized user accounts in Firebase Authentication; public registration is not provided. `firebase.json` points Firebase CLI to `firestore.rules`. The rules require authentication, validate fields and timestamps for groups, aliases, identifiers, links, and audit events, and check alias/group and link/record references. Audit events can be read and created by authenticated users when the actor matches the authenticated UID; updates and deletes are denied. Deletes are denied for groups, aliases, and identifiers; authenticated users can delete relationship documents only. Rules deployment and real-project behavior have not been verified.
+## Ручна перевірка етапу 1
 
-## Історія змін і мова інтерфейсу
-
-Інтерфейс локалізовано українською. Розділ **Історія змін** показує новіші події першими; події показуються повним хронологічним списком без фільтрів. Дати створення й останньої зміни доступні в розкривій картці запису поруч із псевдонімом або ID. Нові події записуються в `auditEvents` в одній транзакції з відповідною зміною даних. Старі записи не заповнюються вигаданою історією.
-
-Перед використанням запису змін потрібно розгорнути `firestore.rules` у відповідному Firebase-проєкті й перевірити їх там. Розгортання правил не виконується автоматично. Якщо правила ще не містять доступу до `auditEvents`, зміна даних завершується помилкою, щоб не зберігати її без події аудиту. Читання основних даних залишається доступним, а екран історії покаже помилку доступу.
-
-## Firestore Rules Testing
-
-Install development dependencies with `npm install`. Run logic tests with `npm test`, emulator rules tests with `npm run test:rules`, or both with `npm run test:all`. The Firestore Emulator Suite uses the `firestore.rules` file configured in `firebase.json` and the non-production `demo-analitycmanager` project ID. Java 21 or later and Firebase CLI access to download the emulator are required. These tests run locally and do not deploy rules to Firebase production.
-
-## Local Checks
-
-Check JavaScript syntax with `node --check` for each file in `web/js/` and `tests/`. Emulator tests exercise the local rules, but do not verify Firebase connectivity or deployed production rules.
-
-## Running Locally
-
-Serve the repository with an IDE-supported local server or another simple static HTTP server and open `web/index.html` through that server.
-
-## Development Plan
-
-1. Complete and verify the Phase 1 foundation after Firebase configuration is supplied.
-2. Implement group, alias, identifier, and alias-identifier link management.
-3. Implemented display modes, group filtering, search, and clipboard actions.
-4. Complete reliability work, tests, documentation, and Firestore Rules verification.
-5. Evaluate the JavaFX client separately after the web application is stable.
+- вхід editor, viewer і користувача без ролі; неправильний пароль;
+- вихід і повторний вхід під іншим акаунтом (дані попереднього не лишаються);
+- перемикання вкладок і теми (вибір зберігається після перезавантаження);
+- позначка середовища: «DEV» на dev, «ЕМУЛЯТОР» на емуляторах, без позначки на prod.

@@ -1,240 +1,42 @@
 rules_version = '2';
 
+// AnalyticManager, PROJECT_PROMPT.md §10.
+// Stage 1: authentication and roles. Rules for workspace/main, meta/state, userLayouts and
+// auditEvents are added together with the features that use them; until then they are denied.
 service cloud.firestore {
   match /databases/{database}/documents {
-    function isAuthenticated() {
+
+    function signedIn() {
       return request.auth != null;
     }
 
-    function hasExactlyFields(fields) {
-      return request.resource.data.keys().hasAll(fields)
-        && request.resource.data.keys().hasOnly(fields);
+    function tokenEmail() {
+      return request.auth.token.get('email', '');
     }
 
-    function isTrimmedNonEmptyName(name) {
-      return name is string
-        && name.matches('^[^[:space:]\\p{Z}\\x{FEFF}]([\\s\\S]*[^[:space:]\\p{Z}\\x{FEFF}])?$');
+    // Missing document or missing list means "no one".
+    function access() {
+      return get(/databases/$(database)/documents/config/access).data;
     }
 
-    function isCurrentTimestamp(value) {
-      return value is timestamp && value == request.time;
+    function isEditor() {
+      return signedIn() && tokenEmail() in access().get('editors', []);
     }
 
-    function hasEmptyKeys(value) {
-      return value.keys().hasOnly([]);
+    function hasRole() {
+      return signedIn()
+        && (tokenEmail() in access().get('editors', []) || tokenEmail() in access().get('viewers', []));
     }
 
-    function isValidGroupAudit(event) {
-      return event.entityType == 'group'
-        && ((event.actionType == 'created'
-            && hasEmptyKeys(event.previousValues)
-            && event.newValues.keys().hasOnly(['name'])
-            && event.newValues.keys().hasAll(['name']))
-          || (event.actionType == 'renamed'
-            && event.previousValues.keys().hasOnly(['name'])
-            && event.previousValues.keys().hasAll(['name'])
-            && event.newValues.keys().hasOnly(['name'])
-            && event.newValues.keys().hasAll(['name'])))
-        && isTrimmedNonEmptyName(event.actionType == 'created'
-          ? event.newValues.name : event.previousValues.name)
-        && isTrimmedNonEmptyName(event.newValues.name)
-        && hasEmptyKeys(event.relatedEntityIds);
+    // Roles are edited only in Firebase Console.
+    match /config/access {
+      allow get: if signedIn();
+      allow list, write: if false;
     }
 
-    function isValidAliasAudit(event) {
-      return event.entityType == 'alias'
-        && ((event.actionType == 'created'
-            && hasEmptyKeys(event.previousValues)
-            && event.newValues.keys().hasOnly(['name', 'groupId', 'groupName'])
-            && event.newValues.keys().hasAll(['name', 'groupId', 'groupName'])
-            && event.relatedEntityIds.keys().hasOnly(['groupId'])
-            && event.relatedEntityIds.keys().hasAll(['groupId'])
-            && event.relatedEntityIds.groupId == event.newValues.groupId)
-          || (event.actionType == 'renamed'
-            && event.previousValues.keys().hasOnly(['name'])
-            && event.previousValues.keys().hasAll(['name'])
-            && event.newValues.keys().hasOnly(['name'])
-            && event.newValues.keys().hasAll(['name'])
-            && event.relatedEntityIds.keys().hasOnly(['groupId'])
-            && event.relatedEntityIds.keys().hasAll(['groupId']))
-          || (event.actionType == 'moved'
-            && event.previousValues.keys().hasOnly(['groupId', 'groupName'])
-            && event.previousValues.keys().hasAll(['groupId', 'groupName'])
-            && event.newValues.keys().hasOnly(['groupId', 'groupName'])
-            && event.newValues.keys().hasAll(['groupId', 'groupName'])
-            && event.relatedEntityIds.keys().hasOnly(['fromGroupId', 'toGroupId'])
-            && event.relatedEntityIds.keys().hasAll(['fromGroupId', 'toGroupId'])
-            && event.relatedEntityIds.fromGroupId == event.previousValues.groupId
-            && event.relatedEntityIds.toGroupId == event.newValues.groupId))
-        && (event.actionType == 'moved'
-          || (isTrimmedNonEmptyName(event.actionType == 'created'
-            ? event.newValues.name : event.previousValues.name)
-            && isTrimmedNonEmptyName(event.newValues.name)))
-        && (event.actionType == 'moved'
-          || (event.relatedEntityIds.groupId is string
-            && event.relatedEntityIds.groupId.size() > 0))
-        && (event.actionType == 'renamed'
-          || (event.newValues.groupId is string && event.newValues.groupId.size() > 0))
-        && (event.actionType != 'created' || isTrimmedNonEmptyName(event.newValues.groupName))
-        && (event.actionType != 'moved'
-          || (isTrimmedNonEmptyName(event.previousValues.groupName)
-            && isTrimmedNonEmptyName(event.newValues.groupName)));
-    }
-
-    function isValidIdentifierAudit(event) {
-      return event.entityType == 'identifier'
-        && event.actionType == 'created'
-        && hasEmptyKeys(event.previousValues)
-        && event.newValues.keys().hasOnly(['value'])
-        && event.newValues.keys().hasAll(['value'])
-        && event.newValues.value is string
-        && event.newValues.value.matches('.*[^[:space:]\\p{Z}\\x{FEFF}].*')
-        && hasEmptyKeys(event.relatedEntityIds);
-    }
-
-    function isValidLinkAudit(event) {
-      return event.entityType == 'aliasIdentifierLink'
-        && ((event.actionType == 'added'
-            && hasEmptyKeys(event.previousValues)
-            && event.newValues.keys().hasOnly(['aliasId', 'identifierId', 'aliasName', 'identifierValue'])
-            && event.newValues.keys().hasAll(['aliasId', 'identifierId', 'aliasName', 'identifierValue'])
-            && event.relatedEntityIds.keys().hasOnly(['aliasId', 'identifierId'])
-            && event.relatedEntityIds.keys().hasAll(['aliasId', 'identifierId']))
-          || (event.actionType == 'removed'
-            && event.previousValues.keys().hasOnly(['aliasId', 'identifierId', 'aliasName', 'identifierValue'])
-            && event.previousValues.keys().hasAll(['aliasId', 'identifierId', 'aliasName', 'identifierValue'])
-            && hasEmptyKeys(event.newValues)
-            && event.relatedEntityIds.keys().hasOnly(['aliasId', 'identifierId'])
-            && event.relatedEntityIds.keys().hasAll(['aliasId', 'identifierId'])))
-        && event.relatedEntityIds.aliasId is string
-        && event.relatedEntityIds.aliasId.size() > 0
-        && event.relatedEntityIds.identifierId is string
-        && event.relatedEntityIds.identifierId.size() > 0
-        && isTrimmedNonEmptyName(event.actionType == 'added'
-          ? event.newValues.aliasName : event.previousValues.aliasName)
-        && ((event.actionType == 'added'
-          && event.newValues.aliasId == event.relatedEntityIds.aliasId
-            && event.newValues.identifierId == event.relatedEntityIds.identifierId
-            && event.newValues.identifierValue is string
-            && event.newValues.identifierValue.size() > 0)
-          || (event.actionType == 'removed'
-            && event.previousValues.aliasId == event.relatedEntityIds.aliasId
-            && event.previousValues.identifierId == event.relatedEntityIds.identifierId
-            && event.previousValues.identifierValue is string
-            && event.previousValues.identifierValue.size() > 0));
-    }
-
-    function isValidAuditEvent() {
-      let event = request.resource.data;
-      return isAuthenticated()
-        && event.keys().hasAll(['occurredAt', 'actorUid', 'actorEmail', 'entityType', 'entityId',
-          'actionType', 'previousValues', 'newValues', 'relatedEntityIds'])
-        && event.keys().hasOnly(['occurredAt', 'actorUid', 'actorEmail', 'entityType', 'entityId',
-          'actionType', 'previousValues', 'newValues', 'relatedEntityIds'])
-        && isCurrentTimestamp(event.occurredAt)
-        && event.actorUid == request.auth.uid
-        && event.actorEmail is string
-        && event.actorEmail == request.auth.token.get('email', '')
-        && event.entityType is string
-        && event.entityId is string
-        && event.entityId.size() > 0
-        && event.actionType is string
-        && event.previousValues is map
-        && event.newValues is map
-        && event.relatedEntityIds is map
-        && (isValidGroupAudit(event)
-          || isValidAliasAudit(event)
-          || isValidIdentifierAudit(event)
-          || isValidLinkAudit(event));
-    }
-
-    match /groups/{groupId} {
-      allow get, list: if isAuthenticated();
-
-      allow create: if isAuthenticated()
-        && hasExactlyFields(['name', 'createdAt', 'updatedAt'])
-        && isTrimmedNonEmptyName(request.resource.data.name)
-        && isCurrentTimestamp(request.resource.data.createdAt)
-        && isCurrentTimestamp(request.resource.data.updatedAt);
-
-      allow update: if isAuthenticated()
-        && hasExactlyFields(['name', 'createdAt', 'updatedAt'])
-        && isTrimmedNonEmptyName(request.resource.data.name)
-        && resource.data.createdAt is timestamp
-        && request.resource.data.createdAt == resource.data.createdAt
-        && isCurrentTimestamp(request.resource.data.updatedAt)
-        && request.resource.data.diff(resource.data).affectedKeys()
-          .hasOnly(['name', 'updatedAt']);
-
-      allow delete: if false;
-    }
-
-    match /aliases/{aliasId} {
-      allow get, list: if isAuthenticated();
-
-      allow create: if isAuthenticated()
-        && hasExactlyFields(['name', 'groupId', 'createdAt', 'updatedAt'])
-        && isTrimmedNonEmptyName(request.resource.data.name)
-        && request.resource.data.groupId is string
-        && request.resource.data.groupId.size() > 0
-        && request.resource.data.groupId.matches('^[^/]+$')
-        && exists(/databases/$(database)/documents/groups/$(request.resource.data.groupId))
-        && isCurrentTimestamp(request.resource.data.createdAt)
-        && isCurrentTimestamp(request.resource.data.updatedAt);
-
-      allow update: if isAuthenticated()
-        && hasExactlyFields(['name', 'groupId', 'createdAt', 'updatedAt'])
-        && isTrimmedNonEmptyName(request.resource.data.name)
-        && request.resource.data.groupId is string
-        && request.resource.data.groupId.size() > 0
-        && request.resource.data.groupId.matches('^[^/]+$')
-        && exists(/databases/$(database)/documents/groups/$(request.resource.data.groupId))
-        && resource.data.createdAt is timestamp
-        && request.resource.data.createdAt == resource.data.createdAt
-        && isCurrentTimestamp(request.resource.data.updatedAt)
-        && request.resource.data.diff(resource.data).affectedKeys()
-          .hasOnly(['name', 'groupId', 'updatedAt']);
-
-      allow delete: if false;
-    }
-
-    match /identifiers/{identifierId} {
-      allow get, list: if isAuthenticated();
-
-      allow create: if isAuthenticated()
-        && hasExactlyFields(['value', 'createdAt', 'updatedAt'])
-        && request.resource.data.value is string
-        && request.resource.data.value.matches('.*[^[:space:]\\p{Z}\\x{FEFF}].*')
-        && isCurrentTimestamp(request.resource.data.createdAt)
-        && isCurrentTimestamp(request.resource.data.updatedAt);
-
-      allow update, delete: if false;
-    }
-
-    match /aliasIdentifierLinks/{linkId} {
-      allow get, list: if isAuthenticated();
-
-      allow create: if isAuthenticated()
-        && hasExactlyFields(['aliasId', 'identifierId', 'createdAt'])
-        && request.resource.data.aliasId is string
-        && request.resource.data.aliasId.size() > 0
-        && request.resource.data.identifierId is string
-        && request.resource.data.identifierId.size() > 0
-        && exists(/databases/$(database)/documents/aliases/$(request.resource.data.aliasId))
-        && existsAfter(/databases/$(database)/documents/identifiers/$(request.resource.data.identifierId))
-        && isCurrentTimestamp(request.resource.data.createdAt);
-
-      allow update: if false;
-      allow delete: if isAuthenticated()
-        && resource.data.keys().hasOnly(['aliasId', 'identifierId', 'createdAt'])
-        && resource.data.aliasId is string
-        && resource.data.identifierId is string;
-    }
-
-    match /auditEvents/{eventId} {
-      allow get, list: if isAuthenticated();
-      allow create: if isValidAuditEvent();
-      allow update, delete: if false;
+    // Everything else is denied.
+    match /{document=**} {
+      allow read, write: if false;
     }
   }
 }
