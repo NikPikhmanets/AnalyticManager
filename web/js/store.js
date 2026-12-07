@@ -3,6 +3,7 @@
 // field-path update of workspace/main + version increment, meta/state, and its audit events.
 // Batches (not transactions) also work offline: the SDK queues them.
 import { getFirebaseServices } from "./firebase.js";
+import { documentSize } from "./export.mjs";
 import { JOURNAL_PAGE_SIZE } from "./journal.mjs";
 import { normalizeLayout } from "./layout.mjs";
 import { workspaceToModel } from "./model.mjs";
@@ -72,7 +73,9 @@ export function createStore() {
         if (session !== current) return;
         lastMetadata = { hasPendingWrites: snapshot.metadata.hasPendingWrites, fromCache: snapshot.metadata.fromCache };
         const data = snapshot.exists() ? snapshot.data({ serverTimestamps: "estimate" }) : null;
-        handlers.onWorkspace(workspaceToModel(data), { fromCache: snapshot.metadata.fromCache });
+        const model = workspaceToModel(data);
+        model.sizeBytes = data ? documentSize(data) : 0; // fill level of the 1 MiB document (§5.2)
+        handlers.onWorkspace(model, { fromCache: snapshot.metadata.fromCache });
         reportSyncState();
         if (!data && !snapshot.metadata.fromCache) bootstrapWorkspace();
       },

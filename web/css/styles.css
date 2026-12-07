@@ -202,3 +202,31 @@ tr.flash td{animation:row-flash 1.2s ease-out}
 .history-event-meta{display:flex;flex-wrap:wrap;gap:5px 14px;color:var(--muted);font-size:.72rem}
 .history-event-meta time{font-variant-numeric:tabular-nums}
 .journal-foot{display:flex;align-items:center;gap:12px;margin-top:14px}
+
+/* JSON export and import (§8) */
+.tool-dlg{background:var(--surface);width:min(820px,100%)}
+.dh{display:flex;align-items:center;gap:8px;padding:14px 16px;border-bottom:1px solid var(--border)}
+.dh h2{margin:0 auto 0 0;font-size:1.05rem}
+.json-output{margin:0;padding:14px 16px;max-height:60vh;overflow:auto;font:13px/1.5 ui-monospace,Consolas,monospace;white-space:pre}
+.dlg-note{margin:0;padding:10px 16px;border-top:1px solid var(--border);color:var(--muted);font-size:.84rem}
+.dlg-note.warn,.stats.warn{color:var(--warn);font-weight:620}
+.tool-body{display:grid;gap:12px;padding:14px 16px 16px;max-height:75vh;overflow:auto}
+.tool-body p{margin:0}
+.tool-body textarea{width:100%;min-height:220px;padding:10px 12px;border:1px solid var(--border);border-radius:8px;background:var(--field);color:var(--text);font:13px/1.5 ui-monospace,Consolas,monospace;resize:vertical}
+.tool-body textarea:focus{outline:none;border-color:var(--accent)}
+.tool-actions{display:flex;flex-wrap:wrap;gap:8px}
+.tb:disabled{opacity:.55;cursor:default}
+.file-pick{display:flex;align-items:center;gap:10px}
+.file-pick label{cursor:pointer}
+.file-pick:focus-within label{outline:2px solid var(--accent);outline-offset:2px}
+.visually-hidden{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
+.review-summary{display:grid;grid-template-columns:auto 1fr;gap:4px 14px;margin:0;font-size:.9rem}
+.review-summary dt{color:var(--muted)}
+.review-summary dd{margin:0;font-weight:620;overflow-wrap:anywhere}
+.review-group{margin:0;padding:10px 12px;border:1px solid var(--border);border-radius:8px;font-size:.86rem}
+.review-group legend,.review-group h3{padding:0 4px;font-size:.86rem;font-weight:650}
+.review-group h3{margin:0 0 4px;padding:0}
+.review-group.err{border-color:var(--danger-border);background:var(--danger-soft);color:var(--danger)}
+.choice{display:flex;align-items:center;gap:6px;padding:3px 0;cursor:pointer}
+.review-list{margin:6px 0 0;padding-left:18px;color:var(--muted);font-size:.82rem}
+.review-result{font-weight:650}

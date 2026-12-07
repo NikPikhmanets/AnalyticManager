@@ -3,6 +3,7 @@
 import {
   exactMessage, findDuplicates, mergeInto, needsDecision, sameCallsignMessage, scanDuplicates, sharedIdsMessage
 } from "../dedupe.mjs";
+import { documentUsage } from "../export.mjs";
 import { validateFreqs } from "../freqs.mjs";
 import { hasOnlyIdCharacters, IDS_ERROR } from "../ids.mjs";
 import { arrangeNotebooks, EMPTY_LAYOUT, layoutFromGroups, sameLayout, togglePinned } from "../layout.mjs";
@@ -179,6 +180,10 @@ export function createNotebooksView({ store, onError }) {
     el.stats.textContent = model.notebooks.length
       ? `${plural(model.notebooks.length, "блокнот", "блокноти", "блокнотів")} · ${plural(countRows(model), "позивний", "позивні", "позивних")}`
       : "";
+    // The document holds all notebooks: warn from 70% of its 1 MiB limit (§5.2).
+    const usage = documentUsage(model.sizeBytes ?? 0);
+    el.stats.classList.toggle("warn", usage.warning);
+    if (usage.warning) el.stats.textContent += ` · Документ даних заповнено на ${usage.percent}%`;
     setupCardSorting(query.kind === "none");
   }
 
@@ -1223,6 +1228,14 @@ export function createNotebooksView({ store, onError }) {
       }
     },
     setLayout,
+    // Personal order for the export (§8.1): pinned first, then the others.
+    notebookOrder() {
+      const arrangement = allArrangement();
+      return [...arrangement.pinned, ...arrangement.others];
+    },
+    notify(text) {
+      toast.show(text);
+    },
     // Removes every trace of the previous user's data from the DOM and memory.
     reset() {
       closeDialog({ save: false });

@@ -183,6 +183,42 @@ export function createOps(fv, actor) {
       };
     },
 
+    // Import (§8.2): one notebook, one event. target is the existing notebook or null for a new one
+    // ({ id, title, freqs } in `newNotebook`). rows: [{ id, callsign, ids, note, order }],
+    // merges: [{ row, changes: { ids, note } }], freqs: new value for an existing notebook or null.
+    importNotebook({ target, newNotebook = null, rows, merges = [], freqs = null, skipped = 0 }) {
+      const notebook = target ?? { ...newNotebook, rows: [] };
+      const updates = {};
+      const storedRows = Object.fromEntries(rows.map((row) => [row.id, storedRow(row, fv, actor, false)]));
+      if (target) {
+        for (const [id, row] of Object.entries(storedRows)) updates[rowPath(target.id, id)] = row;
+        for (const { row, changes } of merges) {
+          const path = rowPath(target.id, row.id);
+          for (const field of ["ids", "note"]) if (changes[field] !== row[field]) updates[`${path}.${field}`] = changes[field];
+          updates[`${path}.updatedAt`] = fv.now();
+          updates[`${path}.updatedBy`] = actor.email;
+        }
+        if (freqs !== null && freqs !== target.freqs) updates[`${nbPath(target.id)}.freqs`] = freqs;
+        Object.assign(updates, touchNotebook(target.id));
+      } else {
+        updates[nbPath(newNotebook.id)] = {
+          title: newNotebook.title, freqs: newNotebook.freqs, color: "def",
+          createdAt: fv.now(), createdBy: actor.email, updatedAt: fv.now(), updatedBy: actor.email,
+          rows: storedRows
+        };
+      }
+      const after = { created: rows.length, merged: merges.length, skipped, freqs: freqs ?? notebook.freqs ?? "" };
+      const parts = [`додано ${rows.length}`, merges.length ? `об’єднано ${merges.length}` : "", skipped ? `пропущено ${skipped}` : ""].filter(Boolean);
+      return {
+        updates,
+        audits: [event("import", notebook, {
+          before: target && freqs !== null && freqs !== target.freqs ? { freqs: target.freqs } : null,
+          after,
+          summary: `Імпорт ${target ? "у" : "нового блокнота"} ${label(notebook.title, "без назви")}: ${parts.join(", ")}`
+        })]
+      };
+    },
+
     // One atomic update: delete in the old notebook, write in the new one (§5.2).
     moveRow(fromNotebook, toNotebook, row, order) {
       return {

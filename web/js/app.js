@@ -10,6 +10,7 @@ import { createStore, SYNC_STATES } from "./store.js";
 import { applyTheme, readTheme, saveTheme } from "./theme.mjs";
 import { createJournalView } from "./ui/journal.js";
 import { createNotebooksView } from "./ui/notebooks.js";
+import { createTransferView } from "./ui/transfer.js";
 
 const SCREENS = ["loading-view", "config-error-view", "login-view", "no-access-view", "app-view"];
 const NO_ACCESS_MESSAGE = "Немає доступу. Зверніться до адміністратора.";
@@ -82,6 +83,8 @@ let syncActive = false;
 let store = null;
 let notebooksView = null;
 let journalView = null;
+let transferView = null;
+let sessionUser = null; // { uid, email, role } while the data listeners run
 let latestModel = null; // last workspace snapshot, for the journal (current callsigns, version)
 
 // Errors from the store: listener failures (kind "workspace"/"layout") and failed writes.
@@ -148,6 +151,7 @@ function showApplication(role) {
 
 function startData(role) {
   const user = { uid: currentUser.uid, email: currentUser.email, role };
+  sessionUser = user;
   notebooksView.start(user);
   renderSyncState(store.syncState());
   store.start({
@@ -182,6 +186,8 @@ function clearLocalState() {
   showMessage(byId("app-error"), "");
   notebooksView?.reset();
   journalView?.reset();
+  transferView?.reset();
+  sessionUser = null;
   latestModel = null;
   delete byId("sync-state").dataset.state;
   byId("sync-state").textContent = "";
@@ -273,6 +279,14 @@ function start() {
   store = createStore();
   notebooksView = createNotebooksView({ store, onError: reportError });
   journalView = createJournalView({ store, getModel: () => latestModel, onError: reportError });
+  transferView = createTransferView({
+    store,
+    getSession: () => sessionUser,
+    getModel: () => latestModel,
+    getNotebookOrder: () => notebooksView.notebookOrder(),
+    notify: (text) => notebooksView.notify(text),
+    onError: reportError
+  });
   observeAuth(
     (user) => {
       currentUser = user;
