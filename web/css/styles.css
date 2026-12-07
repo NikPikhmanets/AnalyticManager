@@ -181,3 +181,24 @@ tr.dup-exact .rdup{color:var(--danger)}
 tr.dup-focus td{background:color-mix(in srgb,var(--warn) 14%,transparent)}
 tr.flash td{animation:row-flash 1.2s ease-out}
 @keyframes row-flash{from{background:color-mix(in srgb,var(--accent) 35%,transparent)}to{background:transparent}}
+
+/* Journal (§7) */
+#journal-page{max-width:980px;margin:0 auto;padding:18px max(2vw,18px) 40px}
+.journal-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:14px}
+.journal-head h2{margin:0;font-size:1.08rem;letter-spacing:-.02em}
+.journal-head p{margin:4px 0 0;font-size:.82rem}
+.history-list{display:grid;gap:8px;margin:0;padding:0;list-style:none}
+.history-event{--marker:var(--accent);display:grid;grid-template-columns:9px minmax(0,1fr);align-items:center;gap:13px;padding:12px 14px;border:1px solid var(--border);border-radius:9px;background:var(--surface)}
+.history-event[data-kind=notebook]{--marker:var(--warn)}
+.history-event-marker{width:8px;height:8px;border-radius:50%;background:var(--marker);box-shadow:0 0 0 3px color-mix(in srgb,var(--marker) 14%,transparent)}
+.history-event-content{display:grid;gap:6px;min-width:0}
+.history-description{display:flex;flex-wrap:wrap;align-items:baseline;gap:5px 9px;min-width:0}
+.history-action{font-size:.84rem;font-weight:640}
+.history-change-values{display:inline-flex;flex-wrap:wrap;align-items:center;gap:6px;font-size:.82rem}
+.history-value-old{padding:2px 6px;border:1px solid var(--border);border-radius:5px;color:var(--muted);background:var(--surface-muted);overflow-wrap:anywhere}
+.history-value-new{padding:2px 6px;border:1px solid color-mix(in srgb,var(--accent) 28%,var(--border));border-radius:5px;color:var(--accent-text);background:var(--accent-soft);font-weight:650;overflow-wrap:anywhere}
+.history-value-context{color:var(--muted);font-size:.82rem;overflow-wrap:anywhere}
+.history-change-arrow{color:var(--muted);font-size:.75rem}
+.history-event-meta{display:flex;flex-wrap:wrap;gap:5px 14px;color:var(--muted);font-size:.72rem}
+.history-event-meta time{font-variant-numeric:tabular-nums}
+.journal-foot{display:flex;align-items:center;gap:12px;margin-top:14px}

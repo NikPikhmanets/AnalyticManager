@@ -88,7 +88,19 @@
       <div class="empty" id="notebooks-empty" hidden></div>
     </section>
     <section id="journal-page" role="tabpanel" aria-labelledby="tab-journal" hidden>
-      <div class="empty">Журнал змін з’явиться на наступних етапах розробки.</div>
+      <div class="journal-head">
+        <div>
+          <h2>Журнал змін</h2>
+          <p class="muted">Від найновіших до найстаріших. Відновлення з журналу не передбачене.</p>
+        </div>
+        <button class="tb" id="journal-refresh" type="button">Оновити</button>
+      </div>
+      <ol class="history-list" id="journal-list"></ol>
+      <div class="empty" id="journal-empty" hidden>Подій поки немає.</div>
+      <div class="journal-foot">
+        <button class="tb" id="journal-more" type="button" hidden>Показати ще</button>
+        <span class="muted" id="journal-status" role="status"></span>
+      </div>
     </section>
   </main>
 

@@ -8,6 +8,7 @@ import { displayLogin } from "./login.mjs";
 import { getOperationErrorMessage, getSyncErrorMessage } from "./operation-errors.mjs";
 import { createStore, SYNC_STATES } from "./store.js";
 import { applyTheme, readTheme, saveTheme } from "./theme.mjs";
+import { createJournalView } from "./ui/journal.js";
 import { createNotebooksView } from "./ui/notebooks.js";
 
 const SCREENS = ["loading-view", "config-error-view", "login-view", "no-access-view", "app-view"];
@@ -56,6 +57,7 @@ function selectTab(name, { focus = false } = {}) {
     tab.tabIndex = selected ? 0 : -1;
     byId(tab.getAttribute("aria-controls")).hidden = !selected;
     if (tab.dataset.tab === "notebooks") byId("search-box").hidden = !selected;
+    if (tab.dataset.tab === "journal" && selected && document.body.dataset.role) journalView?.open();
     if (selected && focus) tab.focus();
   }
 }
@@ -79,6 +81,8 @@ let currentUser = null;
 let syncActive = false;
 let store = null;
 let notebooksView = null;
+let journalView = null;
+let latestModel = null; // last workspace snapshot, for the journal (current callsigns, version)
 
 // Errors from the store: listener failures (kind "workspace"/"layout") and failed writes.
 const STORE_ERROR_ACTIONS = Object.freeze({ bootstrap: "створити сховище даних", "layout-save": "зберегти розташування блокнотів" });
@@ -149,7 +153,10 @@ function startData(role) {
   store.start({
     ...user,
     handlers: {
-      onWorkspace: (model) => notebooksView.setModel(model),
+      onWorkspace: (model) => {
+        latestModel = model;
+        notebooksView.setModel(model);
+      },
       onLayout: (layout) => notebooksView.setLayout(layout),
       onSyncState: renderSyncState,
       onError: onStoreError
@@ -174,6 +181,8 @@ function clearLocalState() {
   byId("no-access-message").textContent = NO_ACCESS_MESSAGE;
   showMessage(byId("app-error"), "");
   notebooksView?.reset();
+  journalView?.reset();
+  latestModel = null;
   delete byId("sync-state").dataset.state;
   byId("sync-state").textContent = "";
   for (const element of all("[data-logout-error]")) showMessage(element, "");
@@ -263,6 +272,7 @@ function start() {
   initLogout();
   store = createStore();
   notebooksView = createNotebooksView({ store, onError: reportError });
+  journalView = createJournalView({ store, getModel: () => latestModel, onError: reportError });
   observeAuth(
     (user) => {
       currentUser = user;

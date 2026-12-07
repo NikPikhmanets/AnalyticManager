@@ -3,6 +3,7 @@
 // field-path update of workspace/main + version increment, meta/state, and its audit events.
 // Batches (not transactions) also work offline: the SDK queues them.
 import { getFirebaseServices } from "./firebase.js";
+import { JOURNAL_PAGE_SIZE } from "./journal.mjs";
 import { normalizeLayout } from "./layout.mjs";
 import { workspaceToModel } from "./model.mjs";
 
@@ -166,6 +167,19 @@ export function createStore() {
     }
   }
 
+  // Journal (§7): read on demand, newest first, JOURNAL_PAGE_SIZE per page. `after` is the last
+  // document of the previous page. Resolves { events: [{ id, ...data }], next: cursor|null }.
+  async function loadAuditPage(after = null) {
+    if (!session || !services) throw noSession();
+    const { db, firestoreSdk: fs } = services;
+    const constraints = [fs.orderBy("occurredAt", "desc")];
+    if (after) constraints.push(fs.startAfter(after));
+    constraints.push(fs.limit(JOURNAL_PAGE_SIZE));
+    const snapshot = await fs.getDocs(fs.query(fs.collection(db, "auditEvents"), ...constraints));
+    const events = snapshot.docs.map((doc) => ({ id: doc.id, ...doc.data({ serverTimestamps: "estimate" }) }));
+    return { events, next: snapshot.docs.length === JOURNAL_PAGE_SIZE ? snapshot.docs[snapshot.docs.length - 1] : null };
+  }
+
   // Personal layout: debounced so a series of drags gives one write (§5.4).
   function saveLayout(layout) {
     pendingLayout = layout;
@@ -185,5 +199,5 @@ export function createStore() {
       .catch((error) => handlers.onError("layout-save", error));
   }
 
-  return { start, stop, commit, commitChecked, saveLayout, fieldValues, syncState };
+  return { start, stop, commit, commitChecked, loadAuditPage, saveLayout, fieldValues, syncState };
 }
