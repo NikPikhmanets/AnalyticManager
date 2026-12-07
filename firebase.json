@@ -5,7 +5,21 @@
   },
   "hosting": {
     "public": "web",
-    "ignore": ["**/.*", "**/*.example.mjs"]
+    "ignore": [
+      "**/.*",
+      "**/*.example.mjs"
+    ],
+    "headers": [
+      {
+        "source": "**/*.@(html|js|mjs|css)",
+        "headers": [
+          {
+            "key": "Cache-Control",
+            "value": "no-cache"
+          }
+        ]
+      }
+    ]
   },
   "emulators": {
     "auth": {

@@ -157,6 +157,42 @@ test("workspace updates must bump version by one, keep meta/state in step and na
   await assertFails(editor.doc("workspace/main").delete());
 });
 
+// The transaction the app uses for new rows and imports (store.js commitChecked): read, then write.
+function changeTransaction(db, { updates, audits }) {
+  return db.runTransaction(async (transaction) => {
+    const workspace = db.doc("workspace/main");
+    await transaction.get(workspace);
+    transaction.update(workspace, { ...updates, version: FieldValue.increment(1), updatedAt: FieldValue.serverTimestamp(), updatedBy: EDITOR });
+    transaction.set(db.doc("meta/state"), { version: FieldValue.increment(1), updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+    for (const audit of audits) transaction.set(db.collection("auditEvents").doc(), audit);
+  });
+}
+
+test("new rows and an import in a transaction are accepted for an editor", async () => {
+  await seedWorkspace();
+  const row = { callsign: "Лис", ids: "4", note: "", order: 2, createdAt: FieldValue.serverTimestamp(), createdBy: EDITOR, updatedAt: FieldValue.serverTimestamp(), updatedBy: EDITOR };
+  await assertSucceeds(changeTransaction(asEditor(), {
+    updates: { "notebooks.n1.rows.r2": row },
+    audits: [auditEvent({ action: "row.created", rowId: "r2", before: null, after: { callsign: "Лис", ids: "4", note: "" } })]
+  }));
+  await assertSucceeds(changeTransaction(asEditor(), {
+    updates: { "notebooks.n2": { title: "Імпорт", freqs: "", color: "def", createdAt: FieldValue.serverTimestamp(), rows: { r3: row } } },
+    audits: [auditEvent({ action: "import", notebookId: "n2", rowId: null, before: null, after: { created: 1 }, summary: "Імпорт нового блокнота" })]
+  }));
+  const after = await asEditor().doc("workspace/main").get();
+  if (after.data().version !== 7) throw new Error(`version ${after.data().version}`);
+});
+
+test("a user without a role and an anonymous user cannot write anything", async () => {
+  await seedWorkspace();
+  for (const db of [asStranger(), asAnonymous()]) {
+    await assertFails(changeBatch(db, { audits: [] }));
+    await assertFails(db.doc("workspace/main").update({ "notebooks.n1.title": "X" }));
+    await assertFails(db.doc("meta/state").set({ version: 6, updatedAt: FieldValue.serverTimestamp() }));
+    await assertFails(db.collection("auditEvents").add(auditEvent()));
+  }
+});
+
 // ---------- auditEvents ----------
 
 test("audit events cannot be written without a workspace change, nor changed or deleted", async () => {
