@@ -20,6 +20,8 @@
   --danger:light-dark(#b44343,#f08e8e);
   --danger-soft:light-dark(#fff0f0,#382326);
   --danger-border:light-dark(#f0cccc,#63373c);
+  --warn:light-dark(#8a5a00,#f0c36d);
+  --warn-soft:light-dark(#fff7e3,#33290f);
   --field:light-dark(#ffffff,#121b25);
   --shadow:light-dark(0 10px 28px rgb(31 51 72 / 6%),0 12px 30px rgb(0 0 0 / 18%));
 }
@@ -139,7 +141,7 @@ tr.hit td{background:color-mix(in srgb,var(--accent) 22%,transparent)}
 .rows th{font-size:.72rem;font-weight:600;color:var(--muted);text-align:left;padding:2px 6px 4px}
 .rows tbody tr{border-top:1px solid color-mix(in srgb,var(--text) 9%,transparent)}
 .rows td{padding:0}
-.rows .w0{width:22px}.rows .w1{width:31%}.rows .w2{width:25%}.rows .wx{width:60px}
+.rows .w0{width:22px}.rows .w1{width:31%}.rows .w2{width:25%}.rows .wx{width:88px}
 .rgrip{display:grid;place-items:center;width:20px;height:30px;color:var(--muted);opacity:0;cursor:grab}
 tr:hover .rgrip{opacity:.7}
 .rx{white-space:nowrap;text-align:right}
@@ -162,3 +164,20 @@ tr:hover .rx .ib,tr:focus-within .rx .ib{opacity:1}
 .toast{position:fixed;left:20px;bottom:20px;z-index:70;display:flex;align-items:center;gap:14px;padding:12px 16px;border-radius:8px;background:#323232;color:#fff;box-shadow:0 3px 10px rgba(0,0,0,.35);transform:translateY(160%);transition:transform .2s}
 .toast.on{transform:none}
 .toast button{border:0;background:none;color:#8cbcf0;font-weight:650;padding:0}
+
+/* Duplicates and simultaneous edits (§9) */
+.dup{margin:0 12px 8px;padding:8px 12px;border:1px solid var(--border);border-radius:8px;background:var(--surface);font-size:.84rem}
+.dup.error{border-color:var(--danger-border);background:var(--danger-soft)}
+.dup.warn{border-color:color-mix(in srgb,var(--warn) 35%,transparent);background:var(--warn-soft)}
+.dup p{margin:0 0 4px}
+.dup-actions{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+.tb.primary{border-color:var(--accent);background:var(--accent);color:var(--on-accent)}
+.tb.primary:hover{background:var(--accent-strong)}
+.link{border:0;padding:0;background:none;color:var(--accent-text);font:inherit;font-weight:620;text-decoration:underline;cursor:pointer}
+.hint{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0 12px 8px;padding:6px 10px;border-radius:8px;background:var(--accent-soft);color:var(--text);font-size:.8rem}
+.hint .ib{width:22px;height:22px;margin-left:auto}
+.rx .rdup{opacity:1;color:var(--warn);font-weight:800}
+tr.dup-exact .rdup{color:var(--danger)}
+tr.dup-focus td{background:color-mix(in srgb,var(--warn) 14%,transparent)}
+tr.flash td{animation:row-flash 1.2s ease-out}
+@keyframes row-flash{from{background:color-mix(in srgb,var(--accent) 35%,transparent)}to{background:transparent}}

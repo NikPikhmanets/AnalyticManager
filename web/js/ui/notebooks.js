@@ -1,5 +1,8 @@
 // "Позивні" tab: card grid (read-only previews, personal order and pins) and the notebook dialog
 // where all editing happens (PROJECT_PROMPT.md §3.1, §3.2).
+import {
+  exactMessage, findDuplicates, mergeInto, needsDecision, sameCallsignMessage, scanDuplicates, sharedIdsMessage
+} from "../dedupe.mjs";
 import { validateFreqs } from "../freqs.mjs";
 import { hasOnlyIdCharacters, IDS_ERROR } from "../ids.mjs";
 import { arrangeNotebooks, EMPTY_LAYOUT, layoutFromGroups, sameLayout, togglePinned } from "../layout.mjs";
@@ -7,6 +10,7 @@ import { COLOR_NAMES, COLORS, countRows, newId, workspaceToModel } from "../mode
 import { combineOps, createOps } from "../ops.mjs";
 import { ordersBetween, rebalance } from "../order.mjs";
 import { parsePastedRows, validateRow } from "../rows.mjs";
+import { displayLogin } from "../login.mjs";
 import { matchNotebook, parseQuery } from "../search.mjs";
 import { h, ICONS, plural } from "./dom.mjs";
 import { createToast } from "./toast.js";
@@ -46,6 +50,8 @@ export function createNotebooksView({ store, onError }) {
     color: byId("dlg-color"),
     remove: byId("dlg-delete"),
     palette: byId("dlg-palette"),
+    dup: byId("dlg-dup"),
+    hint: byId("dlg-hint"),
     menu: byId("move-menu")
   };
   el.color.innerHTML = ICONS.palette;
@@ -76,6 +82,11 @@ export function createNotebooksView({ store, onError }) {
   let rowSortable = null;
   let draggingCards = false;
   let menuRowId = null;
+  // Duplicates (§9): the open decision/info panel and rows the user chose to keep next to a row with
+  // the same callsign.
+  let dupState = null; // { rowId, mode: "add"|"edit"|"move"|"scan"|"info", matches, targetId }
+  const keepBoth = new Set();
+  let hintState = null; // { rowId|null, field, value }
 
   const isEditor = () => session?.role === "editor";
   const getOps = () => (ops ??= createOps(store.fieldValues(), { uid: session.uid, email: session.email }));
@@ -247,6 +258,9 @@ export function createNotebooksView({ store, onError }) {
     openId = id;
     drafts.clear();
     dirtyRows.clear();
+    keepBoth.clear();
+    hideDup();
+    hideHint();
     titleDirty = freqsDirty = false;
     el.rows.replaceChildren();
     showError(el.headError, "");
@@ -272,6 +286,9 @@ export function createNotebooksView({ store, onError }) {
     openId = null;
     drafts.clear();
     dirtyRows.clear();
+    keepBoth.clear();
+    hideDup();
+    hideHint();
     el.overlay.hidden = true;
     el.palette.hidden = true;
     hideMenu();
@@ -286,9 +303,9 @@ export function createNotebooksView({ store, onError }) {
     if (!commitFreqs()) toast.show("Частоти не збережено: неправильний формат.");
     let discarded = 0;
     for (const tr of [...el.rows.children]) {
-      if (!commitRow(tr)) discarded++;
+      if (!commitRow(tr, { closing: true })) discarded++;
     }
-    if (discarded) toast.show(`${plural(discarded, "рядок", "рядки", "рядків")} з помилками не збережено.`);
+    if (discarded) toast.show(`${plural(discarded, "рядок", "рядки", "рядків")} з помилками або дублікатами не збережено.`);
   }
 
   function renderDialog() {
@@ -373,6 +390,7 @@ export function createNotebooksView({ store, onError }) {
       h("td", {}, cell("ids")),
       h("td", {}, cell("note")),
       h("td", { class: "rx" },
+        h("button", { class: "ib rdup edit", type: "button", hidden: true, text: "!" }),
         h("button", { class: "ib rmove edit", type: "button", title: "Перемістити в інший блокнот", "aria-label": "Перемістити в інший блокнот", icon: "move" }),
         h("button", { class: "ib rdel edit", type: "button", title: "Видалити рядок", "aria-label": "Видалити рядок", text: "×" })));
   }
@@ -382,6 +400,8 @@ export function createNotebooksView({ store, onError }) {
     const rows = rowsById(notebook);
     const match = matchNotebook(notebook, query);
     const list = displayList(notebook);
+    // After offline edits or a race, saved rows can duplicate each other: mark them (§9).
+    const issues = isEditor() ? scanDuplicates(notebook.rows) : new Map();
     const existing = new Map([...el.rows.children].map((tr) => [tr.dataset.id, tr]));
     const active = document.activeElement;
     const selection = active && el.rows.contains(active) ? [active.selectionStart, active.selectionEnd] : null;
@@ -394,7 +414,7 @@ export function createNotebooksView({ store, onError }) {
         const values = rows.get(id) ?? drafts.get(id);
         for (const input of tr.querySelectorAll("input.cell")) input.value = values[input.dataset.field];
       }
-      updateRowElement(tr, rows.get(id), match);
+      updateRowElement(tr, rows.get(id), match, issues.get(id));
       const expected = previous ? previous.nextSibling : el.rows.firstChild;
       if (tr !== expected) el.rows.insertBefore(tr, expected);
       previous = tr;
@@ -406,7 +426,7 @@ export function createNotebooksView({ store, onError }) {
     }
   }
 
-  function updateRowElement(tr, row, match) {
+  function updateRowElement(tr, row, match, issue) {
     const id = tr.dataset.id;
     const editable = isEditor();
     for (const input of tr.querySelectorAll("input.cell")) {
@@ -415,6 +435,13 @@ export function createNotebooksView({ store, onError }) {
     }
     tr.classList.toggle("hit", match.matchingRowIds.has(id));
     tr.querySelector(".rmove").hidden = !row;
+    const dupButton = tr.querySelector(".rdup");
+    dupButton.hidden = !issue;
+    tr.classList.toggle("dup-exact", Boolean(issue));
+    if (issue) {
+      dupButton.title = "Дублікат: такий самий рядок уже є";
+      dupButton.setAttribute("aria-label", dupButton.title);
+    }
   }
 
   function readRow(tr) {
@@ -469,8 +496,63 @@ export function createNotebooksView({ store, onError }) {
     return { orders, reorder: getOps().setRowOrders(notebook, moved) };
   }
 
-  // Writes a row if it changed and is valid. Returns false when the row has errors.
-  function commitRow(tr) {
+  // ---------- Duplicates (§9) ----------
+
+  // Rows of the notebook the candidate is compared with: saved rows and drafts already sent, except itself.
+  function otherRows(notebook, id) {
+    const rows = notebook.rows.filter((row) => row.id !== id);
+    const present = new Set(notebook.rows.map((row) => row.id));
+    for (const [draftId, draft] of drafts) {
+      if (draftId !== id && draft.committed && !present.has(draftId)) rows.push({ id: draftId, callsign: draft.callsign, ids: draft.ids, note: draft.note });
+    }
+    return rows;
+  }
+
+  // New rows go through a transaction that re-checks duplicates on the server (race of two editors).
+  // rows: [{ id, callsign, ids, note }] — drafts in this dialog.
+  function addRows(notebook, rows, placement, action) {
+    const { orders, reorder: placedReorder } = placement ?? placeRows(notebook, displayList(notebook), rows.map((row) => row.id));
+    for (const row of rows) Object.assign(drafts.get(row.id), row, { committed: true, order: orders.get(row.id) });
+    const op = combineOps(placedReorder, getOps().createRows(notebook, rows.map((row) => ({ ...row, order: orders.get(row.id) }))));
+    const allowed = new Set(keepBoth);
+    const verify = (server) => {
+      const target = server.byId.get(notebook.id);
+      if (!target) return null; // deleted meanwhile: the fragment is ignored by the model
+      const existing = [...target.rows];
+      for (const row of rows) {
+        const matches = findDuplicates(existing.filter((other) => other.id !== row.id), row);
+        if (matches.exact || (needsDecision(matches) && !allowed.has(row.id))) return { rowId: row.id };
+        existing.push(row);
+      }
+      return null;
+    };
+    const revert = () => {
+      for (const row of rows) {
+        const draft = drafts.get(row.id);
+        if (draft) draft.committed = false;
+      }
+    };
+    const fail = (error) => { revert(); onError(error, action); };
+    store.commitChecked(op, verify).then((result) => {
+      if (result.queued) { result.queued.catch(fail); return; }
+      if (!result.conflict) { for (const row of rows) keepBoth.delete(row.id); return; }
+      revert();
+      if (openId !== notebook.id) return;
+      const current = currentNotebook();
+      renderRows(current);
+      const draft = drafts.get(result.conflict.rowId);
+      if (draft) showDup({ rowId: result.conflict.rowId, mode: "add", matches: findDuplicates(otherRows(current, result.conflict.rowId), draft) });
+      toast.show("Щойно інший редактор додав схожий рядок. Перевірте й підтвердіть.");
+    }).catch(fail);
+  }
+
+  function changesIdentity(row, value) {
+    return findDuplicates([row], value).exact === null;
+  }
+
+  // Writes a row if it changed and is valid. Returns false when the row is not saved because of an
+  // error or an exact duplicate. On closing (`closing`), a row with the same callsign is kept as well.
+  function commitRow(tr, { closing = false } = {}) {
     const notebook = currentNotebook();
     if (!notebook || !isEditor()) return true;
     const id = tr.dataset.id;
@@ -485,11 +567,15 @@ export function createNotebooksView({ store, onError }) {
       const result = validateRow(values);
       markRow(tr, result.errors);
       if (!result.ok) return false;
-      const { orders, reorder } = placeRows(notebook, displayList(notebook), [id]);
-      Object.assign(draft, result.value, { committed: true, order: orders.get(id) });
+      const matches = findDuplicates(otherRows(notebook, id), result.value);
+      if (matches.exact) { showDup({ rowId: id, mode: "add", matches }); return false; }
+      if (needsDecision(matches) && !keepBoth.has(id)) {
+        if (!closing) { showDup({ rowId: id, mode: "add", matches }); return true; }
+        keepBoth.add(id);
+      }
       writeNormalized(tr, result.value);
-      commit(combineOps(reorder, getOps().createRows(notebook, [{ id, ...result.value, order: orders.get(id) }])), "додати рядок",
-        () => { draft.committed = false; });
+      addRows(notebook, [{ id, ...result.value }], null, "додати рядок");
+      afterSave(id, matches);
       return true;
     }
 
@@ -499,10 +585,170 @@ export function createNotebooksView({ store, onError }) {
     const result = validateRow(values);
     markRow(tr, result.errors);
     if (!result.ok) return false;
+    let matches = null;
+    if (changesIdentity(row, result.value)) {
+      matches = findDuplicates(otherRows(notebook, id), result.value);
+      if (matches.exact) { showDup({ rowId: id, mode: "edit", matches }); return false; }
+      if (needsDecision(matches) && !keepBoth.has(id) && !closing) { showDup({ rowId: id, mode: "edit", matches }); return true; }
+    }
     dirtyRows.delete(id);
+    keepBoth.delete(id);
     writeNormalized(tr, result.value);
     commit(getOps().updateRow(notebook, row, result.value), "зберегти рядок");
+    afterSave(id, matches);
     return true;
+  }
+
+  // After a save: show the informational "same ID" note, or close a panel that was about this row.
+  function afterSave(id, matches) {
+    if (hintState?.rowId === id) hideHint();
+    if (matches?.sharedIds.length) showDup({ rowId: id, mode: "info", matches });
+    else if (dupState?.rowId === id) hideDup();
+  }
+
+  function hideDup() {
+    dupState = null;
+    el.dup.hidden = true;
+    el.dup.replaceChildren();
+    for (const tr of el.rows.querySelectorAll("tr.dup-focus")) tr.classList.remove("dup-focus");
+  }
+
+  function rowLabel(row) {
+    return `«${row.callsign}»${row.ids ? ` ${row.ids}` : ""}`;
+  }
+
+  // The panel under the table: what matched, where ("Перейти") and the choices of §9.
+  function showDup(state) {
+    dupState = state;
+    const { mode, matches } = state;
+    const target = mode === "move" ? model.byId.get(state.targetId) : null;
+    const where = target ? ` у блокноті «${titleOf(target)}»` : "";
+    const goTo = (row) => h("button", { class: "link", type: "button", dataset: { dupAction: "go", rowId: row.id }, text: "Перейти" });
+    const action = (name, text, primary = false) => h("button", { class: primary ? "tb primary" : "tb", type: "button", dataset: { dupAction: name }, text });
+    const lines = [];
+    let actions = [];
+    let kind = "info";
+
+    if (matches.exact) {
+      kind = "error";
+      lines.push(h("p", {}, `${exactMessage(matches.exact).replace(/\.$/, "")}${where}. `, goTo(matches.exact)));
+      if (mode === "add") actions = [action("discard", "Не додавати")];
+      else if (mode === "edit") actions = [action("revert", "Повернути як було")];
+      else if (mode === "scan") actions = [action("delete", "Видалити цей рядок")];
+      else if (mode === "move") actions = [action("cancel", "Скасувати")];
+    } else if (matches.sameCallsign.length && mode !== "info") {
+      kind = "warn";
+      lines.push(h("p", {}, `${sameCallsignMessage(matches.sameCallsign).replace(/\.$/, "")}${where}. `, goTo(matches.sameCallsign[0])));
+      actions = [
+        action("merge", "Об’єднати ID у наявному рядку", true),
+        action("keep", "Залишити обидва"),
+        action("cancel", "Скасувати")
+      ];
+    }
+    for (const shared of matches.sharedIds) lines.push(h("p", { class: "muted" }, `${sharedIdsMessage(shared)}${where}. `, goTo(shared.row)));
+    if (!lines.length) { hideDup(); return; }
+    if (!actions.length) actions = [action("close", "Зрозуміло")];
+
+    el.dup.className = `dup ${kind}`;
+    el.dup.replaceChildren(...lines, h("div", { class: "dup-actions" }, actions));
+    el.dup.hidden = false;
+    for (const tr of el.rows.querySelectorAll("tr.dup-focus")) tr.classList.remove("dup-focus");
+    trOf(state.rowId)?.classList.add("dup-focus");
+  }
+
+  function goToRow(rowId) {
+    const notebookId = dupState?.mode === "move" ? dupState.targetId : openId;
+    if (notebookId !== openId) {
+      openNotebook(notebookId);
+    }
+    const tr = trOf(rowId);
+    if (!tr) return;
+    tr.scrollIntoView({ block: "nearest" });
+    tr.classList.remove("flash");
+    void tr.offsetWidth; // restart the animation
+    tr.classList.add("flash");
+    if (isEditor()) focusCell(rowId, "callsign", true);
+  }
+
+  function revertRow(id) {
+    const notebook = currentNotebook();
+    const row = notebook && rowsById(notebook).get(id);
+    const tr = trOf(id);
+    dirtyRows.delete(id);
+    keepBoth.delete(id);
+    if (!row || !tr) return;
+    for (const input of tr.querySelectorAll("input.cell")) input.value = row[input.dataset.field];
+    markRow(tr, {});
+  }
+
+  function removeDraft(id) {
+    drafts.delete(id);
+    keepBoth.delete(id);
+    const tr = trOf(id);
+    const next = tr?.nextElementSibling;
+    tr?.remove();
+    showError(el.rowsError, el.rows.querySelector("input.bad")?.title ?? "");
+    if (next) focusCell(next.dataset.id, "callsign");
+    else el.addRow.focus();
+  }
+
+  function onDupClick(event) {
+    const button = event.target.closest("[data-dup-action]");
+    if (!button || !dupState) return;
+    const state = dupState;
+    const notebook = currentNotebook();
+    const name = button.dataset.dupAction;
+    if (name === "go") { goToRow(button.dataset.rowId); return; }
+    hideDup();
+    if (name === "close" || !notebook || !isEditor()) return;
+    const id = state.rowId;
+    const tr = trOf(id);
+
+    if (state.mode === "move") {
+      if (name === "keep") {
+        moveRowTo(state.targetId, id, { confirmed: true });
+      } else if (name === "merge") {
+        mergeMovedRow(notebook, model.byId.get(state.targetId), id, state.matches.sameCallsign[0]);
+      }
+      return;
+    }
+
+    if (name === "discard") { removeDraft(id); return; }
+    if (name === "revert") { revertRow(id); return; }
+    if (name === "cancel") {
+      if (drafts.get(id) && !drafts.get(id).committed) removeDraft(id);
+      else revertRow(id);
+      return;
+    }
+    if (name === "delete") { deleteRow(id); return; }
+    if (name === "keep") {
+      keepBoth.add(id);
+      if (tr) commitRow(tr);
+      return;
+    }
+    if (name === "merge") mergeRowInto(notebook, id, state.matches.sameCallsign[0]);
+  }
+
+  // "Об'єднати ID у наявному рядку": the existing row gets the IDs (and note), this row goes away.
+  function mergeRowInto(notebook, id, existing) {
+    const tr = trOf(id);
+    const values = tr ? validateRow(readRow(tr)).value : rowsById(notebook).get(id);
+    const target = rowsById(notebook).get(existing.id) ?? existing;
+    const merged = mergeInto(target, values);
+    const draft = drafts.get(id);
+    const update = rowsById(notebook).has(target.id) ? getOps().updateRow(notebook, target, merged) : null;
+    if (draft && !draft.committed) {
+      removeDraft(id);
+      commit(update, "об’єднати ID");
+    } else {
+      const row = rowsById(notebook).get(id);
+      clearTimeout(rowTimers.get(id));
+      rowTimers.delete(id);
+      dirtyRows.delete(id);
+      if (!row) return;
+      commit(combineOps(update, getOps().deleteRow(notebook, row)), "об’єднати ID");
+    }
+    toast.show(`ID об’єднано в рядку «${target.callsign}»`);
   }
 
   function focusCell(id, field, atEnd = false) {
@@ -518,6 +764,8 @@ export function createNotebooksView({ store, onError }) {
     clearTimeout(rowTimers.get(id));
     rowTimers.delete(id);
     dirtyRows.delete(id);
+    keepBoth.delete(id);
+    if (dupState?.rowId === id) hideDup();
     const draft = drafts.get(id);
     if (draft && !draft.committed) {
       drafts.delete(id);
@@ -578,7 +826,9 @@ export function createNotebooksView({ store, onError }) {
     const field = input.dataset.field;
     if (event.key === "Enter") {
       event.preventDefault();
-      commitRow(tr);
+      const saved = commitRow(tr);
+      // An error or a duplicate decision keeps the cursor in this row.
+      if (!saved || (dupState?.rowId === id && dupState.mode !== "info")) return;
       const draftId = addDraft(id);
       renderRows(currentNotebook());
       focusCell(draftId, "callsign");
@@ -622,25 +872,32 @@ export function createNotebooksView({ store, onError }) {
       anchor = draftId;
       return draftId;
     });
-    const valid = [];
+    // Rows without problems are added at once (one transaction); errors and duplicates stay as drafts.
+    const accepted = [];
+    const flagged = [];
+    const invalid = [];
     for (const draftId of newIds) {
-      const result = validateRow(drafts.get(draftId));
-      if (result.ok) valid.push({ id: draftId, ...result.value });
+      const draft = drafts.get(draftId);
+      const result = validateRow(draft);
+      if (!result.ok) { invalid.push(draftId); continue; }
+      Object.assign(draft, result.value);
+      const matches = findDuplicates([...otherRows(notebook, draftId), ...accepted], result.value);
+      if (matches.exact || needsDecision(matches)) flagged.push({ id: draftId, matches });
+      else accepted.push({ id: draftId, ...result.value });
     }
-    if (valid.length) {
-      const { orders, reorder } = placeRows(notebook, displayList(notebook), newIds);
-      for (const row of valid) Object.assign(drafts.get(row.id), row, { committed: true, order: orders.get(row.id) });
-      commit(combineOps(reorder, getOps().createRows(notebook, valid.map((row) => ({ ...row, order: orders.get(row.id) })))), "вставити рядки",
-        () => { for (const row of valid) { const draft = drafts.get(row.id); if (draft) draft.committed = false; } });
-    }
+    if (accepted.length) addRows(notebook, accepted, null, "вставити рядки");
     renderRows(notebook);
-    const invalid = newIds.filter((draftId) => !valid.some((row) => row.id === draftId));
     for (const draftId of invalid) {
       const row = trOf(draftId);
       if (row) markRow(row, validateRow(readRow(row)).errors);
     }
+    if (flagged.length) showDup({ rowId: flagged[0].id, mode: "add", matches: flagged[0].matches });
     focusCell(newIds[newIds.length - 1], "callsign", true);
-    toast.show(`Вставлено ${plural(valid.length, "рядок", "рядки", "рядків")}${invalid.length ? `; ${invalid.length} з помилками — виправте їх` : ""}`);
+    const notes = [
+      invalid.length ? `${invalid.length} з помилками` : "",
+      flagged.length ? `${flagged.length} схожі на наявні` : ""
+    ].filter(Boolean).join(", ");
+    toast.show(`Вставлено ${plural(accepted.length, "рядок", "рядки", "рядків")}${notes ? `; ${notes} — перевірте їх` : ""}`);
   }
 
   function onRowsClick(event) {
@@ -649,6 +906,11 @@ export function createNotebooksView({ store, onError }) {
     const id = button.closest("tr").dataset.id;
     if (button.classList.contains("rdel")) deleteRow(id);
     else if (button.classList.contains("rmove")) openMoveMenu(id, button);
+    else if (button.classList.contains("rdup")) {
+      const notebook = currentNotebook();
+      const row = notebook && rowsById(notebook).get(id);
+      if (row) showDup({ rowId: id, mode: "scan", matches: findDuplicates(otherRows(notebook, id), row) });
+    }
   }
 
   function setupRowSorting() {
@@ -699,10 +961,10 @@ export function createNotebooksView({ store, onError }) {
     el.menu.querySelector("button")?.focus();
   }
 
-  function moveRowTo(targetId) {
+  // Moving checks duplicates in the target notebook (§9).
+  function moveRowTo(targetId, id = menuRowId, { confirmed = false } = {}) {
     const notebook = currentNotebook();
     const target = model.byId.get(targetId);
-    const id = menuRowId;
     hideMenu();
     const row = notebook && rowsById(notebook).get(id);
     if (!row || !target) return;
@@ -712,12 +974,100 @@ export function createNotebooksView({ store, onError }) {
       if (tr) markRow(tr, result.errors);
       return;
     }
+    const matches = findDuplicates(target.rows.filter((other) => other.id !== id), result.value);
+    if (matches.exact || (needsDecision(matches) && !confirmed)) {
+      showDup({ rowId: id, mode: "move", matches, targetId });
+      return;
+    }
     clearTimeout(rowTimers.get(id));
     rowTimers.delete(id);
     dirtyRows.delete(id);
     const lastOrder = target.rows.length ? target.rows[target.rows.length - 1].order : 0;
     commit(getOps().moveRow(notebook, target, { ...row, ...result.value }, lastOrder + 1), "перемістити рядок");
-    toast.show(`«${result.value.callsign}» перенесено в «${titleOf(target)}»`);
+    const info = matches.sharedIds.map(sharedIdsMessage).join("; ");
+    toast.show(`«${result.value.callsign}» перенесено в «${titleOf(target)}»${info ? `. ${info}` : ""}`);
+  }
+
+  // Merge instead of moving: the target row gets the IDs, the row leaves this notebook.
+  function mergeMovedRow(notebook, target, id, existing) {
+    const row = rowsById(notebook).get(id);
+    const targetRow = target && rowsById(target).get(existing.id);
+    if (!row || !targetRow) return;
+    const tr = trOf(id);
+    const values = tr ? validateRow(readRow(tr)).value : row;
+    clearTimeout(rowTimers.get(id));
+    rowTimers.delete(id);
+    dirtyRows.delete(id);
+    commit(combineOps(getOps().updateRow(target, targetRow, mergeInto(targetRow, values)), getOps().deleteRow(notebook, row)), "об’єднати ID");
+    toast.show(`ID об’єднано з рядком «${targetRow.callsign}» у «${titleOf(target)}»`);
+  }
+
+  // ---------- Simultaneous edits (§9) ----------
+  // Last write wins per field. When someone else changes the field I am editing, show their value and
+  // who changed it; "Взяти це значення" puts it into my input.
+
+  const FIELD_NAMES = Object.freeze({ ...FIELD_LABELS, title: "Назва", freqs: "Частоти" });
+
+  function hideHint() {
+    hintState = null;
+    el.hint.hidden = true;
+    el.hint.replaceChildren();
+  }
+
+  function showHint(state) {
+    hintState = state;
+    const where = state.rowId ? " цього рядка" : "";
+    el.hint.replaceChildren(
+      h("span", { text: `«${FIELD_NAMES[state.field]}»${where} щойно змінено (${displayLogin(state.author) || "інший редактор"}): ${state.value || "порожньо"}. Якщо продовжите, збережеться ваше значення. ` }),
+      h("button", { class: "link", type: "button", dataset: { hintAction: "take" }, text: "Взяти це значення" }),
+      h("button", { class: "ib", type: "button", dataset: { hintAction: "close" }, title: "Закрити", "aria-label": "Закрити підказку", text: "×" }));
+    el.hint.hidden = false;
+  }
+
+  function noticeRemoteEdits(before, after) {
+    if (!after || !isEditor()) return;
+    const me = session.email;
+    if (titleDirty && before.title !== after.title && after.updatedBy !== me && el.title.value.trim() !== after.title) {
+      showHint({ rowId: null, field: "title", value: after.title, author: after.updatedBy });
+    }
+    if (freqsDirty && before.freqs !== after.freqs && after.updatedBy !== me && el.freqs.value.trim() !== after.freqs) {
+      showHint({ rowId: null, field: "freqs", value: after.freqs, author: after.updatedBy });
+    }
+    const oldRows = rowsById(before);
+    const newRows = rowsById(after);
+    for (const id of dirtyRows) {
+      const oldRow = oldRows.get(id);
+      const newRow = newRows.get(id);
+      const tr = trOf(id);
+      if (!oldRow || !newRow || !tr || newRow.updatedBy === me) continue;
+      for (const field of ["callsign", "ids", "note"]) {
+        const input = tr.querySelector(`input[data-field="${field}"]`);
+        if (oldRow[field] !== newRow[field] && input.value.trim() !== newRow[field]) {
+          showHint({ rowId: id, field, value: newRow[field], author: newRow.updatedBy });
+        }
+      }
+    }
+  }
+
+  function onHintClick(event) {
+    const button = event.target.closest("[data-hint-action]");
+    if (!button || !hintState) return;
+    const state = hintState;
+    hideHint();
+    if (button.dataset.hintAction !== "take") return;
+    if (state.field === "title") {
+      el.title.value = state.value;
+      titleDirty = false;
+      clearTimeout(titleTimer);
+    } else if (state.field === "freqs") {
+      el.freqs.value = state.value;
+      freqsDirty = false;
+      el.freqs.classList.remove("bad");
+      showError(el.headError, "");
+    } else {
+      const input = trOf(state.rowId)?.querySelector(`input[data-field="${state.field}"]`);
+      if (input) input.value = state.value;
+    }
   }
 
   // ---------- Notebook fields ----------
@@ -727,6 +1077,7 @@ export function createNotebooksView({ store, onError }) {
     const notebook = currentNotebook();
     if (!titleDirty || !notebook) return;
     titleDirty = false;
+    if (hintState?.field === "title") hideHint();
     const title = el.title.value.trim();
     if (title !== notebook.title) commit(getOps().renameNotebook(notebook, title), "перейменувати блокнот");
   }
@@ -740,6 +1091,7 @@ export function createNotebooksView({ store, onError }) {
     showError(el.headError, result.ok ? "" : result.error);
     if (!result.ok) return false;
     freqsDirty = false;
+    if (hintState?.field === "freqs") hideHint();
     if (document.activeElement !== el.freqs) el.freqs.value = result.value;
     if (result.value !== notebook.freqs) commit(getOps().setFreqs(notebook, result.value), "змінити частоти");
     return true;
@@ -824,6 +1176,8 @@ export function createNotebooksView({ store, onError }) {
     if (button.dataset.color !== notebook.color) commit(getOps().setColor(notebook, button.dataset.color), "змінити колір");
   });
   el.remove.addEventListener("click", deleteNotebook);
+  el.dup.addEventListener("click", onDupClick);
+  el.hint.addEventListener("click", onHintClick);
   el.overlay.addEventListener("mousedown", (event) => {
     if (event.target === el.overlay) closeDialog();
   });
@@ -851,7 +1205,9 @@ export function createNotebooksView({ store, onError }) {
       renderGrid();
     },
     setModel(nextModel) {
+      const previous = currentNotebook();
       model = nextModel;
+      if (previous) noticeRemoteEdits(previous, currentNotebook());
       const notebook = currentNotebook();
       if (notebook) {
         const present = rowsById(notebook);

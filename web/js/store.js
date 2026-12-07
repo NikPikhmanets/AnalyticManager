@@ -106,30 +106,64 @@ export function createStore() {
     return { now: () => fs.serverTimestamp(), remove: () => fs.deleteField() };
   }
 
-  // op: { updates, audits } from ops.mjs. Resolves when the server accepted the batch; while offline
-  // it stays pending and the change is already visible locally.
-  function commit(op) {
-    if (!session || !services) return Promise.reject(Object.assign(new Error("Немає активного сеансу."), { code: "unauthenticated" }));
+  const noSession = () => Object.assign(new Error("Немає активного сеансу."), { code: "unauthenticated" });
+
+  // Writes op into a WriteBatch or a Transaction (both have update/set with the same signature).
+  function writeOp(writer, op) {
     const { db, firestoreSdk: fs } = services;
-    const batch = fs.writeBatch(db);
-    batch.update(fs.doc(db, "workspace", "main"), {
+    writer.update(fs.doc(db, "workspace", "main"), {
       ...op.updates,
       version: fs.increment(1),
       updatedAt: fs.serverTimestamp(),
       updatedBy: session.email
     });
-    batch.set(fs.doc(db, "meta", "state"), { version: fs.increment(1), updatedAt: fs.serverTimestamp() }, { merge: true });
+    writer.set(fs.doc(db, "meta", "state"), { version: fs.increment(1), updatedAt: fs.serverTimestamp() }, { merge: true });
     for (const audit of op.audits) {
-      batch.set(fs.doc(fs.collection(db, "auditEvents")), {
+      writer.set(fs.doc(fs.collection(db, "auditEvents")), {
         ...audit,
         occurredAt: fs.serverTimestamp(),
         actorUid: session.uid,
         actorEmail: session.email
       });
     }
+  }
+
+  // op: { updates, audits } from ops.mjs. Resolves when the server accepted the batch; while offline
+  // it stays pending and the change is already visible locally.
+  function commit(op) {
+    if (!session || !services) return Promise.reject(noSession());
+    const batch = services.firestoreSdk.writeBatch(services.db);
+    writeOp(batch, op);
     const result = batch.commit();
     reportSyncState();
     return result;
+  }
+
+  // Adding rows (§9): a transaction reads workspace/main from the server, `verify(model)` re-checks
+  // duplicates and returns a conflict (anything truthy) to stop, or null to write.
+  // Resolves { conflict } when stopped, {} when written, or { queued: Promise } when offline: transactions
+  // need the network, so offline the op goes into an ordinary batch and is checked after sync.
+  async function commitChecked(op, verify) {
+    if (!session || !services) throw noSession();
+    if (!online()) return { queued: commit(op) };
+    const { db, firestoreSdk: fs } = services;
+    const current = session;
+    try {
+      let conflict = null;
+      await fs.runTransaction(db, async (transaction) => {
+        conflict = null;
+        const snapshot = await transaction.get(fs.doc(db, "workspace", "main"));
+        conflict = verify(workspaceToModel(snapshot.exists() ? snapshot.data() : null)) || null;
+        if (!conflict) writeOp(transaction, op);
+      });
+      return conflict ? { conflict } : {};
+    } catch (error) {
+      // The connection dropped before the transaction could run: nothing was written, queue it instead.
+      if (session === current && (error?.code === "unavailable" || error?.code === "failed-precondition" && !online())) {
+        return { queued: commit(op) };
+      }
+      throw error;
+    }
   }
 
   // Personal layout: debounced so a series of drags gives one write (§5.4).
@@ -151,5 +185,5 @@ export function createStore() {
       .catch((error) => handlers.onError("layout-save", error));
   }
 
-  return { start, stop, commit, saveLayout, fieldValues, syncState };
+  return { start, stop, commit, commitChecked, saveLayout, fieldValues, syncState };
 }
