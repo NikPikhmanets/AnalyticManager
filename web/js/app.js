@@ -5,8 +5,10 @@ import { getAuthErrorMessage } from "./auth-errors.mjs";
 import { createAuthSession } from "./auth-session.mjs";
 import { firebaseSetup } from "./firebase-config.mjs";
 import { displayLogin } from "./login.mjs";
-import { getOperationErrorMessage } from "./operation-errors.mjs";
+import { getOperationErrorMessage, getSyncErrorMessage } from "./operation-errors.mjs";
+import { createStore, SYNC_STATES } from "./store.js";
 import { applyTheme, readTheme, saveTheme } from "./theme.mjs";
+import { createNotebooksView } from "./ui/notebooks.js";
 
 const SCREENS = ["loading-view", "config-error-view", "login-view", "no-access-view", "app-view"];
 const NO_ACCESS_MESSAGE = "Немає доступу. Зверніться до адміністратора.";
@@ -53,6 +55,7 @@ function selectTab(name, { focus = false } = {}) {
     tab.setAttribute("aria-selected", String(selected));
     tab.tabIndex = selected ? 0 : -1;
     byId(tab.getAttribute("aria-controls")).hidden = !selected;
+    if (tab.dataset.tab === "notebooks") byId("search-box").hidden = !selected;
     if (selected && focus) tab.focus();
   }
 }
@@ -73,14 +76,43 @@ function initTabs() {
 // ---------- Session ----------
 
 let currentUser = null;
-let accessLoading = false;
+let syncActive = false;
+let store = null;
+let notebooksView = null;
+
+// Errors from the store: listener failures (kind "workspace"/"layout") and failed writes.
+const STORE_ERROR_ACTIONS = Object.freeze({ bootstrap: "створити сховище даних", "layout-save": "зберегти розташування блокнотів" });
+
+function reportError(error, action) {
+  console.error(`Помилка: ${action}`, error);
+  showMessage(byId("app-error"), getOperationErrorMessage(error, action));
+}
+
+function onStoreError(kind, error) {
+  if (kind === "workspace" || kind === "layout") {
+    console.error(`Помилка підписки: ${kind}`, error);
+    showMessage(byId("app-error"), getSyncErrorMessage(error));
+  } else {
+    reportError(error, STORE_ERROR_ACTIONS[kind] ?? kind);
+  }
+}
+
+function renderSyncState(state) {
+  const element = byId("sync-state");
+  element.dataset.state = state;
+  element.textContent = SYNC_STATES[state] ?? "";
+}
 
 const session = createAuthSession({
-  // Stage 1: the session only loads the role. Workspace listeners join here in stage 2.
+  // Loads the role, then starts the workspace and layout listeners.
   sync: {
-    start: () => { accessLoading = true; loadRole(session.generation()); },
-    stop: () => { accessLoading = false; },
-    isActive: () => accessLoading
+    start: () => { syncActive = true; loadRole(session.generation()); },
+    stop: () => {
+      if (syncActive) notebooksView?.flush();
+      syncActive = false;
+      store?.stop();
+    },
+    isActive: () => syncActive
   },
   onStart: () => showScreen("loading-view"),
   clearLocalState
@@ -91,7 +123,10 @@ async function loadRole(generation) {
     const access = await loadAccessDocument();
     if (!session.isCurrent(generation)) return;
     const role = roleFor(currentUser?.email, access);
-    if (role) showApplication(role);
+    if (role) {
+      showApplication(role);
+      startData(role);
+    }
     else showNoAccess(NO_ACCESS_MESSAGE);
   } catch (error) {
     if (!session.isCurrent(generation)) return;
@@ -105,6 +140,21 @@ function showApplication(role) {
   byId("user-role").textContent = ROLE_LABELS[role];
   document.body.dataset.role = role;
   showScreen("app-view");
+}
+
+function startData(role) {
+  const user = { uid: currentUser.uid, email: currentUser.email, role };
+  notebooksView.start(user);
+  renderSyncState(store.syncState());
+  store.start({
+    ...user,
+    handlers: {
+      onWorkspace: (model) => notebooksView.setModel(model),
+      onLayout: (layout) => notebooksView.setLayout(layout),
+      onSyncState: renderSyncState,
+      onError: onStoreError
+    }
+  }).catch((error) => onStoreError("workspace", error));
 }
 
 function showNoAccess(message) {
@@ -123,6 +173,9 @@ function clearLocalState() {
   byId("no-access-user").textContent = "";
   byId("no-access-message").textContent = NO_ACCESS_MESSAGE;
   showMessage(byId("app-error"), "");
+  notebooksView?.reset();
+  delete byId("sync-state").dataset.state;
+  byId("sync-state").textContent = "";
   for (const element of all("[data-logout-error]")) showMessage(element, "");
   selectTab("notebooks");
 }
@@ -208,6 +261,8 @@ function start() {
   initTabs();
   initLoginForm();
   initLogout();
+  store = createStore();
+  notebooksView = createNotebooksView({ store, onError: reportError });
   observeAuth(
     (user) => {
       currentUser = user;

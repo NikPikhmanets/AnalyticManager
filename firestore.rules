@@ -1,8 +1,8 @@
 rules_version = '2';
 
 // AnalyticManager, PROJECT_PROMPT.md §10.
-// Stage 1: authentication and roles. Rules for workspace/main, meta/state, userLayouts and
-// auditEvents are added together with the features that use them; until then they are denied.
+// Roles come from config/access. Rules protect against viewers and outsiders; the content of each
+// notebook row cannot be checked here (rules have no loops), so editors' data is validated by the client.
 service cloud.firestore {
   match /databases/{database}/documents {
 
@@ -28,10 +28,99 @@ service cloud.firestore {
         && (tokenEmail() in access().get('editors', []) || tokenEmail() in access().get('viewers', []));
     }
 
+    function workspacePath() {
+      return /databases/$(database)/documents/workspace/main;
+    }
+
+    function metaPath() {
+      return /databases/$(database)/documents/meta/state;
+    }
+
+    function hasExactly(data, fields) {
+      return data.keys().hasAll(fields) && data.keys().hasOnly(fields);
+    }
+
     // Roles are edited only in Firebase Console.
     match /config/access {
       allow get: if signedIn();
       allow list, write: if false;
+    }
+
+    // All notebooks live in this one document (§5.2).
+    match /workspace/{docId} {
+      function validWorkspace(data) {
+        return hasExactly(data, ['schemaVersion', 'version', 'updatedAt', 'updatedBy', 'notebooks'])
+          && data.version is int
+          && data.updatedAt == request.time
+          && data.updatedBy == tokenEmail()
+          && data.notebooks is map
+          // meta/state must move in the same batch (§5.3).
+          && getAfter(metaPath()).data.version == data.version;
+      }
+
+      allow get: if docId == 'main' && hasRole();
+      allow list: if false;
+      allow create: if docId == 'main' && isEditor()
+        && validWorkspace(request.resource.data)
+        && request.resource.data.schemaVersion == 1
+        && request.resource.data.version == 1;
+      allow update: if docId == 'main' && isEditor()
+        && validWorkspace(request.resource.data)
+        && request.resource.data.schemaVersion == resource.data.schemaVersion
+        && request.resource.data.version == resource.data.version + 1;
+      allow delete: if false;
+    }
+
+    match /meta/{docId} {
+      allow get: if docId == 'state' && hasRole();
+      allow list: if false;
+      allow create, update: if docId == 'state' && isEditor()
+        && hasExactly(request.resource.data, ['version', 'updatedAt'])
+        && request.resource.data.updatedAt == request.time
+        && request.resource.data.version == getAfter(workspacePath()).data.version;
+      allow delete: if false;
+    }
+
+    // Personal card order and pins, for viewers too (§5.4).
+    match /userLayouts/{uid} {
+      function isOwner() {
+        return signedIn() && request.auth.uid == uid && hasRole();
+      }
+
+      allow get: if isOwner();
+      allow list: if false;
+      allow create, update: if isOwner()
+        && hasExactly(request.resource.data, ['order', 'pinned', 'updatedAt'])
+        && request.resource.data.order is list && request.resource.data.order.size() <= 500
+        && request.resource.data.pinned is list && request.resource.data.pinned.size() <= 500
+        && request.resource.data.updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    // Change log: create-only, and only together with a change of workspace/main (§5.5).
+    match /auditEvents/{eventId} {
+      function validEvent(event) {
+        return hasExactly(event, ['occurredAt', 'actorUid', 'actorEmail', 'action', 'notebookId', 'notebookTitle',
+            'rowId', 'fromNotebookId', 'before', 'after', 'summary'])
+          && event.occurredAt == request.time
+          && event.actorUid == request.auth.uid
+          && event.actorEmail == tokenEmail()
+          && event.action in ['notebook.created', 'notebook.renamed', 'notebook.freqs', 'notebook.color',
+            'notebook.deleted', 'row.created', 'row.updated', 'row.deleted', 'row.moved', 'import']
+          && event.notebookId is string && event.notebookId.size() > 0
+          && event.notebookTitle is string
+          && (event.rowId == null || event.rowId is string)
+          && (event.fromNotebookId == null || event.fromNotebookId is string)
+          && (event.before == null || event.before is map)
+          && (event.after == null || event.after is map)
+          && event.summary is string && event.summary.size() <= 500;
+      }
+
+      allow get, list: if hasRole();
+      allow create: if isEditor()
+        && validEvent(request.resource.data)
+        && getAfter(workspacePath()).data.version == get(workspacePath()).data.version + 1;
+      allow update, delete: if false;
     }
 
     // Everything else is denied.
