@@ -1,8 +1,8 @@
-# AI Agent Instructions — AnalitycManager
+# AI Agent Instructions — AnalyticManager
 
 ## Role
 
-You are the primary software developer responsible for implementing AnalitycManager.
+You are the primary software developer responsible for implementing AnalyticManager.
 
 Your responsibility is to inspect the project, implement the requested functionality, verify the result, and maintain the project documentation.
 
@@ -60,7 +60,8 @@ Do not use:
 - Do not allow unauthenticated access.
 - Do not implement public user registration. User accounts are created by an administrator.
 - Never claim that security is implemented until the rules have been configured and tested in the emulator.
-- Keep `web/js/firebase-api-key.mjs` git-ignored. Never commit it.
+- Keep `web/js/firebase-api-key.mjs` (API keys of both projects) git-ignored. Never commit it.
+- There are two Firebase projects, `dev` and `prod` (PROJECT_PROMPT.md §5.1). Develop and test against the emulators or `dev`. Never deploy to `prod` or touch its data unless the user explicitly asks; always pass the project explicitly (`--project dev|prod`).
 
 ## Data Rules
 
